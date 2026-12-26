@@ -110,7 +110,7 @@ contextBridge.exposeInMainWorld('radio', {
   save: (): Promise<{ ok: boolean; error?: string; path?: string }> => ipcRenderer.invoke('codeplug:save'),
   fwPickBase: (): Promise<{ ok: boolean; error?: string; path?: string; name?: string; powerOnTone?: boolean; version?: string }> => ipcRenderer.invoke('firmware:pickBase'),
   fwSavePatched: (patch: { bootImage?: string; powerOnTone?: boolean; zone32?: boolean }): Promise<{ ok: boolean; error?: string; path?: string }> => ipcRenderer.invoke('firmware:savePatched', patch),
-  fwDfuProbe: (): Promise<{ ok: boolean; error?: string; responded?: boolean; knock?: string; link?: string; info?: string; infoAscii?: string; menu?: string }> => ipcRenderer.invoke('firmware:dfuProbe'),
+  fwDfuProbe: (): Promise<{ ok: boolean; error?: string; responded?: boolean; knock?: string; link?: string; info?: string; infoAscii?: string; menu?: string; isBootloader?: boolean }> => ipcRenderer.invoke('firmware:dfuProbe'),
   fwFlash: (patch: { bootImage?: string; powerOnTone?: boolean; zone32?: boolean }): Promise<{ ok: boolean; error?: string; log?: string[] }> => ipcRenderer.invoke('firmware:flash', patch),
   zoneSetFormat: (massiOS: boolean): Promise<{ ok: boolean }> => ipcRenderer.invoke('zone:setFormat', massiOS),
   checkUpdate: (): Promise<{ current: string; latest?: string; newer: boolean; url: string; error?: string }> => ipcRenderer.invoke('app:checkUpdate', true),

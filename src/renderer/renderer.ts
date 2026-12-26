@@ -244,7 +244,7 @@ declare global {
       zoneSetFormat(massiOS: boolean): Promise<{ ok: boolean }>;
       checkUpdate(): Promise<{ current: string; latest?: string; newer: boolean; url: string; error?: string }>;
       about(): Promise<{ ok: boolean }>;
-      fwDfuProbe(): Promise<{ ok: boolean; error?: string; responded?: boolean; knock?: string; link?: string; info?: string; infoAscii?: string; menu?: string }>;
+      fwDfuProbe(): Promise<{ ok: boolean; error?: string; responded?: boolean; knock?: string; link?: string; info?: string; infoAscii?: string; menu?: string; isBootloader?: boolean }>;
       fwFlash(patch: { bootImage?: string; powerOnTone?: boolean; zone32?: boolean }): Promise<{ ok: boolean; error?: string; log?: string[] }>;
       dm32CsvRead(): Promise<{ ok: boolean; error?: string; contacts?: DM32CsvContact[]; max?: number }>;
       dm32CsvWrite(list: DM32CsvContact[]): Promise<{ ok: boolean; error?: string; pages?: number; max?: number }>;
@@ -10519,11 +10519,10 @@ $('fw-probe').onclick = async () => {
     $('fwProbeOut').textContent = 'The radio did not answer. Make sure it is in DFU (power off, hold PTT+PF1, power on — screen dark), then Refresh the port and try again.';
     return;
   }
-  const plain = /HD2|IAP|AHD|V\d|PCB|Ailunce|NR40|Menu/i.test((r.menu ?? '') + (r.infoAscii ?? ''));
-  $('fwProbeStatus').textContent = plain ? 'DFU link OK ✓ — IAP bootloader (plaintext)' : 'DFU link OK ✓ — response received';
-  $('fwProbeOut').textContent =
-    '— bootloader menu —\n' + (r.menu || '(none)') + '\n\n' +
-    'Copy the menu above to Claude so the flash uses the right option.';
+  // Only the bootloader's own menu counts. A stray byte or a radio running normally must not pass.
+  $('fwProbeStatus').textContent = r.isBootloader ? 'DFU link OK ✓ bootloader menu found' : 'NOT in DFU: no bootloader menu. Do not flash';
+  $('fwProbeOut').textContent = (r.isBootloader ? '' : 'Something answered, but it was not the bootloader. Turn the radio off, hold PTT and the first small button below it, turn the radio on and check that the light on top comes on. Then probe again.\n\n')
+    + '— reply —\n' + (r.menu || '(none)') + '\n\nraw: ' + [r.knock, r.link, r.info].filter(Boolean).join(' | ').slice(0, 400);
 };
 refresh();
 

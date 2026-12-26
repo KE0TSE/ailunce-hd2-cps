@@ -7,7 +7,7 @@ import * as os from 'node:os';
 import { buildHandshake, HD2_RADIO_ID, DEFAULT_BAUD } from '../protocol/rdtp.js';
 import { readCodeplug, readBlockInto, readAddrBook, type BlockLengths } from './reader.js';
 import { patchFirmware, getPowerOnTone, firmwareProfile, SUPPORTED_BASES } from '../firmware/patch.js';
-import { flashFirmware } from './flash.js';
+import { flashFirmware, parseDownloadOption } from './flash.js';
 import { parseTw, serializeTw } from '../codeplug/hd2v1.js';
 import { C7000Session } from './c7000.js';
 import { UV5RSession } from './uv5r.js';
@@ -1989,7 +1989,7 @@ ipcMain.handle('firmware:dfuProbe', async () => {
       // clean menu: printable only, collapse the '====' separators and blank runs into line breaks
       const menu = all.replace(/[^\x20-\x7e\r\n]/g, '').replace(/=+/g, '\n').replace(/[ \t]{2,}/g, ' ')
         .split(/[\r\n]+/).map((s) => s.trim()).filter(Boolean).join('\n');
-      return { ok: true, responded, knock: knock.toString('hex'), link: link.toString('hex'), info: info.toString('hex'), infoAscii: info.toString('latin1').replace(/[^\x20-\x7e]/g, ''), menu };
+      return { ok: true, responded, knock: knock.toString('hex'), link: link.toString('hex'), info: info.toString('hex'), infoAscii: info.toString('latin1').replace(/[^\x20-\x7e]/g, ''), menu, isBootloader: !!parseDownloadOption(menu) };
     } finally { port.off('data', onData); }
   } catch (e: any) { return { ok: false, error: String(e?.message ?? e) }; }
 });
