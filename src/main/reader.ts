@@ -1,6 +1,7 @@
 // Reads an HD2 codeplug over an open serial port and returns the assembled blob.
 import type { SerialPort } from 'serialport';
 import { buildHandshake, buildHandshakePwd, handshakePwdRejected, buildReadRequest, HD2_RADIO_ID } from '../protocol/rdtp.js';
+import { exchange, handshake } from './link.js';
 import { BLOCKS, BLOB_SIZE } from '../codeplug/layout.js';
 
 const PAGE = 1024;
@@ -11,23 +12,6 @@ const CHDATA_TYPE = 8;
 // channels that actually exist, instead of all 3000 slots.
 const USED_TYPES = new Set([3, 4, 6, 7, 8, 9, 11, 12, 13, 14, 15, 30, 32, 33, 34, 35, 36, 37]); // +contacts(32) +rxGroups(33) so the channel editor shows contact/group NAMES after a read (NOT the 342-pg address book, type 31)
 
-function exchange(port: SerialPort, frame: Uint8Array, maxMs = 1500): Promise<Buffer | null> {
-  return new Promise((resolve) => {
-    let buf = Buffer.alloc(0);
-    const onData = (d: Buffer) => {
-      buf = Buffer.concat([buf, d]);
-      if (buf.length >= 14) {
-        const len = buf[12] | (buf[13] << 8);
-        if (buf.length >= 14 + len + 3) { cleanup(); resolve(buf); }
-      }
-    };
-    const to = setTimeout(() => { cleanup(); resolve(buf.length ? buf : null); }, maxMs);
-    const cleanup = () => { port.off('data', onData); clearTimeout(to); };
-    port.on('data', onData);
-    port.write(Buffer.from(frame));
-  });
-}
-
 function payloadOf(fr: Buffer): { total: number; payload: Buffer } {
   const len = fr[12] | (fr[13] << 8);
   const body = fr.subarray(14, 14 + len);
@@ -37,7 +21,23 @@ function payloadOf(fr: Buffer): { total: number; payload: Buffer } {
 
 export type Progress = (phase: string, done: number, total: number) => void;
 export type BlockLengths = Record<number, number>;
-export interface ReadResult { blob: Buffer; lengths: BlockLengths; }
+export interface ReadResult { blob: Buffer; lengths: BlockLengths; /** optional blocks this radio didn't send */ missing: number[] }
+
+/** One page. `size` = the length it must have (0 = any): a short page in the middle would shift everything after it. */
+async function readPage(port: SerialPort, type: number, page: number, size: number, name: string): Promise<Buffer> {
+  const f = await exchange(port, buildReadRequest(type, page), { ok: (r) => { const n = payloadOf(r).payload.length; return n > 0 && (!size || n === size); } });
+  if (!f) throw new Error(`the radio stopped answering while reading ${name} (page ${page + 1}). Nothing was changed. Check the cable and read again`);
+  return Buffer.from(payloadOf(f).payload);
+}
+/** How many pages of a block hold real data (the big lists are mostly empty slots). */
+function usedPages(type: number, first: Buffer, total: number): number {
+  if (first.length < 2) return total;
+  const count = first.readUInt16LE(0);
+  const need = type === CHDATA_TYPE ? 2 + 3000 * 2 + count * 64
+    : type === 32 && count <= 5000 ? 2 + 5000 * 2 + count * 68
+      : type === 33 && count <= 250 ? 2 + 250 * 2 + count * 276 : 0;
+  return need ? Math.min(total, Math.max(1, Math.ceil(need / PAGE))) : total;
+}
 
 const ADDRBOOK_TYPE = 31;
 const atrim = (b: Buffer) => { let s = ''; for (const x of b) { if (x === 0 || x === 0xff) break; s += String.fromCharCode(x); } return s; };
@@ -47,11 +47,11 @@ export interface AddrBookResult { total: number; contacts: AddrBookEntry[] }
 // `limit` caps how many contacts to actually transfer (0 = all). At 115200 baud the full
 // radioid.net DB (~310k contacts, 21MB) takes ~30 min, so the UI reads a fast preview by default.
 export async function readAddrBook(port: SerialPort, progress?: Progress, limit = 0, pwd?: string): Promise<AddrBookResult> {
-  const hs = await exchange(port, pwd ? buildHandshakePwd(HD2_RADIO_ID, pwd, false) : buildHandshake(HD2_RADIO_ID), 1800);
+  const hs = await handshake(port, pwd ? buildHandshakePwd(HD2_RADIO_ID, pwd, false) : buildHandshake(HD2_RADIO_ID));
   if (handshakePwdRejected(hs)) throw new Error('PWD_REQUIRED');   // the radio has a reading password (OEM asks for it)
-  if (!hs || hs.subarray(0, 4).toString('latin1') !== 'RDTP') throw new Error('handshake failed — is the radio on and cabled?');
+  if (!hs) throw new Error('handshake failed — is the radio on and cabled?');
   const f0 = await exchange(port, buildReadRequest(ADDRBOOK_TYPE, 0));
-  if (!f0) return { total: 0, contacts: [] };
+  if (!f0) throw new Error('the radio stopped answering. Nothing was read');
   const payload = payloadOf(f0).payload;
   // first 4 bytes = contact count (Int32 LE); all-0xff means empty
   const head = payload.subarray(0, 4);
@@ -59,13 +59,12 @@ export async function readAddrBook(port: SerialPort, progress?: Progress, limit 
   if (total <= 0 || total > 500000) return { total: 0, contacts: [] };
   const want = limit > 0 ? Math.min(limit, total) : total;
   const needPages = Math.ceil((4 + want * 68) / PAGE);
-  let acc = Buffer.from(payload);
+  const parts: Buffer[] = [Buffer.from(payload)];
   for (let p = 1; p < needPages; p++) {
-    const f = await exchange(port, buildReadRequest(ADDRBOOK_TYPE, p));
-    if (!f) break;
-    acc = Buffer.concat([acc, Buffer.from(payloadOf(f).payload)]);
+    parts.push(await readPage(port, ADDRBOOK_TYPE, p, p === needPages - 1 ? 0 : payload.length, 'address book'));
     progress?.('Reading address book', p, needPages);
   }
+  const acc = Buffer.concat(parts);
   const out: AddrBookEntry[] = [];
   for (let i = 0; i < want; i++) {
     const o = 4 + i * 68;
@@ -76,72 +75,77 @@ export async function readAddrBook(port: SerialPort, progress?: Progress, limit 
   return { total, contacts: out };
 }
 
+/** Blocks without which there is no codeplug. The rest may be missing on some firmware. */
+const REQUIRED = new Set([6, 7, 8, 30, 32, 33]);
+
+async function readWhole(port: SerialPort, type: number, name: string, step?: (page: number, total: number) => void): Promise<Buffer | null> {
+  const f0 = await exchange(port, buildReadRequest(type, 0), { ok: (r) => payloadOf(r).payload.length > 0 });
+  if (!f0) return null;
+  const first = Buffer.from(payloadOf(f0).payload);
+  let total = payloadOf(f0).total;
+  if (total < 1 || total > 2000) total = 1;
+  const pages = usedPages(type, first, total);
+  const parts: Buffer[] = [first]; step?.(1, pages);
+  for (let p = 1; p < pages; p++) { parts.push(await readPage(port, type, p, p === total - 1 ? 0 : first.length, name)); step?.(p + 1, pages); }
+  return Buffer.concat(parts);
+}
+
 export async function readCodeplug(port: SerialPort, progress?: Progress): Promise<ReadResult> {
-  const hs = await exchange(port, buildHandshake(HD2_RADIO_ID), 1800);
-  if (!hs || hs.subarray(0, 4).toString('latin1') !== 'RDTP') throw new Error('handshake failed — is the radio on and cabled?');
+  const hs = await handshake(port, buildHandshake(HD2_RADIO_ID));
+  if (!hs) throw new Error('handshake failed — is the radio on and cabled?');
 
   const blob = Buffer.alloc(BLOB_SIZE, 0xff);
-  const lengths: BlockLengths = {};
-  const blocks = BLOCKS.filter((b) => USED_TYPES.has(b.type));
-  // progress is approximated by pages so the bar reflects the (now much smaller) read
-  const totalPagesGuess = 24;
+  const lengths: BlockLengths = {}, missing: number[] = [];
+  const totalPagesGuess = 24;   // approximated by pages so the bar reflects the read
   let pagesDone = 0;
-
-  for (const { type, name, offset } of blocks) {
-    const f0 = await exchange(port, buildReadRequest(type, 0));
-    if (!f0) continue;
-    let { total, payload } = payloadOf(f0);
-    if (total < 1 || total > 900) total = 1;
-
-    // chData: only read the pages covering the channels that exist.
-    if (type === CHDATA_TYPE && payload.length >= 2) {
-      const count = payload[0] | (payload[1] << 8);
-      const needBytes = 2 + 3000 * 2 + count * 64;     // count + index table + active records
-      const needPages = Math.max(1, Math.ceil(needBytes / PAGE));
-      total = Math.min(total, needPages);
+  for (const { type, name, offset } of BLOCKS.filter((b) => USED_TYPES.has(b.type))) {
+    const data = await readWhole(port, type, name, (p, total) => { pagesDone++; progress?.(`Reading ${name}`, pagesDone, Math.max(totalPagesGuess, pagesDone + total - p)); });
+    if (!data) {
+      if (REQUIRED.has(type)) throw new Error(`the radio did not send ${name}. Nothing was changed. Check the cable and read again`);
+      missing.push(type); continue;
     }
-    // contacts (type 32, 5000-slot block) + RX groups (type 33, 250-slot): read only the used count,
-    // NOT the whole block — otherwise the contact read alone is ~330 pages and looks like it hangs.
-    if (type === 32 && payload.length >= 2) {
-      const count = payload[0] | (payload[1] << 8);
-      if (count !== 0xffff && count <= 5000) total = Math.min(total, Math.max(1, Math.ceil((2 + 5000 * 2 + count * 68) / PAGE)));
-    }
-    if (type === 33 && payload.length >= 2) {
-      const count = payload[0] | (payload[1] << 8);
-      if (count !== 0xffff && count <= 250) total = Math.min(total, Math.max(1, Math.ceil((2 + 250 * 2 + count * 276) / PAGE)));
-    }
-
-    let acc = Buffer.from(payload);
-    pagesDone++; progress?.(`Reading ${name}`, pagesDone, Math.max(totalPagesGuess, pagesDone + total));
-    for (let p = 1; p < total; p++) {
-      const f = await exchange(port, buildReadRequest(type, p));
-      if (!f) break;
-      acc = Buffer.concat([acc, Buffer.from(payloadOf(f).payload)]);
-      pagesDone++; progress?.(`Reading ${name}`, pagesDone, Math.max(totalPagesGuess, pagesDone + (total - p)));
-    }
-    const len = Math.min(acc.length, BLOB_SIZE - offset);
-    blob.set(acc.subarray(0, len), offset);
+    const len = Math.min(data.length, BLOB_SIZE - offset);
+    blob.set(data.subarray(0, len), offset);
     lengths[type] = len;
   }
   progress?.('Done', 1, 1);
-  return { blob, lengths };
+  return { blob, lengths, missing };
 }
 
 /** Read a single block (by type) into an existing blob at `offset`. Used for lazy-loading big blocks. */
 export async function readBlockInto(port: SerialPort, type: number, offset: number, blob: Buffer, progress?: Progress, label = 'Reading'): Promise<void> {
-  await exchange(port, buildHandshake(HD2_RADIO_ID), 1800);
-  const f0 = await exchange(port, buildReadRequest(type, 0));
-  if (!f0) throw new Error('no response from radio');
-  let { total, payload } = payloadOf(f0);
-  if (total < 1 || total > 2000) total = 1;
-  let acc = Buffer.from(payload);
-  progress?.(label, 1, total);
-  for (let p = 1; p < total; p++) {
-    const f = await exchange(port, buildReadRequest(type, p));
-    if (!f) break;
-    acc = Buffer.concat([acc, Buffer.from(payloadOf(f).payload)]);
-    progress?.(label, p + 1, total);
+  if (!await handshake(port, buildHandshake(HD2_RADIO_ID))) throw new Error('no response from radio');
+  const data = await readWhole(port, type, label, (p, total) => progress?.(label, p, total));
+  if (!data) throw new Error('no response from radio');
+  blob.set(data.subarray(0, Math.min(data.length, blob.length - offset)), offset);
+}
+
+/** Read written blocks back and compare the parts in use with `blob`. Returns the types that differ. */
+export async function verifyBlocks(port: SerialPort, types: number[], blob: Buffer, progress?: Progress): Promise<number[]> {
+  if (!await handshake(port, buildHandshake(HD2_RADIO_ID))) throw new Error('the radio did not answer');
+  const bad: number[] = [];
+  for (const [i, type] of types.entries()) {
+    const b = BLOCKS.find((x) => x.type === type)!;
+    progress?.('Checking', i, types.length);
+    const got = await readWhole(port, type, b.name);
+    if (!got || !sameInUse(type, blob.subarray(b.offset, b.offset + got.length), got)) bad.push(type);
   }
-  const len = Math.min(acc.length, blob.length - offset);
-  blob.set(acc.subarray(0, len), offset);
+  progress?.('Checking', types.length, types.length);
+  return bad;
+}
+// Lists with empty slots are compared by count, index and used records: what a radio keeps in an empty slot doesn't matter.
+const SLOTTED: Record<number, [max: number, rec: number]> = { 8: [3000, 64], 11: [16, 224], 13: [8, 30], 30: [32, 22], 32: [5000, 68], 33: [250, 276], 36: [50, 128] };
+export function sameInUse(type: number, want: Buffer, got: Buffer): boolean {
+  const l = SLOTTED[type];
+  if (!l) return want.equals(got);
+  const [max, rec] = l, n = want.readUInt16LE(0);
+  if (got.length < 2 || got.readUInt16LE(0) !== n) return false;
+  if (n > max) return n === 0xffff;
+  const base = 2 + max * 2;
+  for (let k = 0; k < n; k++) {
+    const slot = want.readUInt16LE(2 + k * 2), o = base + slot * rec;
+    if (got.readUInt16LE(2 + k * 2) !== slot) return false;
+    if (o + rec <= got.length && !want.subarray(o, o + rec).equals(got.subarray(o, o + rec))) return false;
+  }
+  return true;
 }

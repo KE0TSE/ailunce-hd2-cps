@@ -28,7 +28,7 @@ export const OFF = {
 // Every list block is [u16 count][maxCount × u16 index][maxCount × record].
 const listBase = (off: number, maxCount: number) => off + 2 + maxCount * 2;
 /** Rebuild a list block's count + identity index + records from raw-baseline entries. */
-function writeListBlock(blob: Buffer, off: number, maxCount: number, rec: number, entries: { raw?: string }[], overlay: (o: number, e: any) => void, itemStart?: number): void {
+function writeListBlock(blob: Buffer, off: number, maxCount: number, rec: number, entries: { raw?: string }[], overlay: (o: number, e: any) => void, itemStart?: number, fill = 0xff): void {
   const n = Math.min(entries.length, maxCount);
   const base = itemStart !== undefined ? off + itemStart : listBase(off, maxCount);
   blob.writeUInt16LE(n, off);
@@ -38,7 +38,7 @@ function writeListBlock(blob: Buffer, off: number, maxCount: number, rec: number
   for (let i = 0; i < n; i++) {
     const o = base + i * rec;
     const e = entries[i];
-    const raw = e.raw ? Buffer.from(e.raw, 'base64') : Buffer.alloc(rec, 0xff);
+    const raw = e.raw ? Buffer.from(e.raw, 'base64') : Buffer.alloc(rec, fill);   // fill 0 = what the Retevis CPS leaves in the bits it doesn't use
     Buffer.from(raw.subarray(0, rec)).copy(blob, o);
     overlay(o, e);
   }
@@ -477,7 +477,7 @@ export function writeRadioIdData(blob: Buffer, ids: RadioIdEdit[]): void {
   writeListBlock(blob, OFF.radioIdList, RID_MAX, RID_REC, ids, (o, e: RadioIdEdit) => {
     const nb = Buffer.alloc(16, 0); Buffer.from((e.alias || '').slice(0, 16), 'latin1').copy(nb); nb.copy(blob, o);
     blob.writeUInt32LE((e.id >>> 0) || 0, o + 16);
-  });
+  }, undefined, 0);
 }
 
 // ---- Quick Text (HD2_QuickText, block 36 @1058795): 50 × 128-byte ASCII messages. ----
@@ -703,7 +703,7 @@ export function writeScanData(blob: Buffer, scans: ScanEdit[]): void {
     const wref = (off: number, v?: number) => { if (v !== undefined) blob.writeUInt16LE(v === 0 ? 0xffff : (v - 1) & 0xffff, off); };
     wref(o + 17, ss.txChannel); wref(o + 19, ss.priCh1); wref(o + 21, ss.priCh2);
     if (ss.scanMode !== undefined) blob[o + 23] = ss.scanMode & 0xff;
-  });
+  }, undefined, 0);
 }
 
 // ---- FM presets (HD2_FM, block 14 @634848): 6-byte FMSetting prefix, then list of 33 × 22-byte (name@0(14), freq@14 u32 Hz). ----
@@ -806,6 +806,12 @@ export const CALL_TYPES = ['Group Call', 'Private Call', 'All Call'];
 export interface Contact { num: number; alias: string; callType: number; dmrId: number; city: string; state: string; country: string; raw: string }
 export type ContactEdit = Partial<Contact> & { alias: string; callType: number; dmrId: number; raw?: string };
 
+/** Contacts a codeplug saved by 1.1.0 or older marks as "empty slot": the radio skips them until they are written again. */
+export function contactsMarkedEmpty(blob: Buffer): number {
+  const n = parseContacts(blob).length, base = listBase(OFF.favoriteContact, CT_MAX);
+  let bad = 0; for (let i = 0; i < n; i++) if (blob[base + i * CT_REC + 16] & 0x10) bad++;
+  return bad;
+}
 export function parseContacts(blob: Buffer): Contact[] {
   const count = blob.readUInt16LE(OFF.favoriteContact);
   if (count === 0xffff || count > CT_MAX) return []; // block not read yet
@@ -827,7 +833,7 @@ export function writeContactData(blob: Buffer, contacts: ContactEdit[]): void {
     blob[o + 17] = id & 0xff; blob[o + 18] = (id >> 8) & 0xff; blob[o + 19] = (id >> 16) & 0xff;
     const ws = (off: number, v?: string) => { if (v === undefined) return; const b = Buffer.alloc(16, 0); Buffer.from(v.slice(0, 16), 'latin1').copy(b); b.copy(blob, off); };
     ws(o + 20, (c as Contact).city); ws(o + 36, (c as Contact).state); ws(o + 52, (c as Contact).country);
-  });
+  }, undefined, 0);
 }
 export function contactsLoaded(blob: Buffer): boolean {
   const count = blob.readUInt16LE(OFF.favoriteContact);
@@ -862,7 +868,7 @@ export function writeRxGroupData(blob: Buffer, groups: RxGroupEdit[]): void {
     const mem = (grp.members || []).slice(0, RG_MEMBERS);
     blob.writeUInt16LE(mem.length, o + 16);
     for (let k = 0; k < RG_MEMBERS; k++) blob.writeUInt32LE(k < mem.length ? mem[k] : 0xffffffff, o + 20 + k * 4);
-  });
+  }, undefined, 0);
 }
 export function rxGroupsLoaded(blob: Buffer): boolean {
   const c = blob.readUInt16LE(OFF.rxGroupList);

@@ -1,11 +1,12 @@
 import type { DM32CsvContact } from '../codeplug/dm32_csvdb';
-import { app, BrowserWindow, ipcMain } from 'electron';
+import { dialog, app, BrowserWindow, ipcMain } from 'electron';
 import { SerialPort } from 'serialport';
 import * as path from 'node:path';
 import { writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import * as os from 'node:os';
 import { buildHandshake, HD2_RADIO_ID, DEFAULT_BAUD } from '../protocol/rdtp.js';
-import { readCodeplug, readBlockInto, readAddrBook, type BlockLengths } from './reader.js';
+import { BLOCKS } from '../codeplug/layout.js';
+import { readCodeplug, readBlockInto, readAddrBook, verifyBlocks, type BlockLengths } from './reader.js';
 import { patchFirmware, getPowerOnTone, firmwareProfile, SUPPORTED_BASES } from '../firmware/patch.js';
 import { flashFirmware, parseDownloadOption } from './flash.js';
 import { parseTw, serializeTw } from '../codeplug/hd2v1.js';
@@ -52,10 +53,10 @@ import { applyV1Writes, mergeV1Channels, v1Presence, type V1WritePayload } from 
 import { encodeV1AddrBook, parseV1AddrBook, v1AddrBookWriteAreas, AB_BITMAP_BLOCK, AB_BITMAP_OFF, AB_MAX, AB_REC, type V1AbContact } from '../codeplug/hd2v1_addrbook.js';
 import { TwImageSession, twToImage, imageToTw, TW_FREQSET_OFFSET, composeImageFromRead, writeImageToRadio } from '../codeplug/hd2v1_twimage.js';
 import { readV1, writeV1Channels, writeV1RadioIds, writeV1Contacts, writeV1Settings, writeV1Zones, writeV1RxGroupLists, writeV1QuickText, parseV1Freqset, encodeV1Freqset, V1_IARU, CHAN_BLOCK_BASE, CONTACT_BLOCK, ZONE_BLOCK, RXGL_BLOCK, QT_BLOCK, CONFIG_PAGES, SLOT_OFFSET, SLOT_STRIDE, ZONE_REGION_BLOCKS, RXGL_REGION_BLOCKS, QT_REGION_BLOCKS, CONTACT_REGION_BLOCKS, parseV1Contacts, V1_SETTINGS, type V1ReadResult, type V1Channel, type V1RadioId, type V1Contact, type V1Zone, type V1RxGroupList, type V1QuickText, type V1OneKeyCall, type V1Encryption, type V1Dtmf, type V1Fm, type V1Vfos, type V1Freqset } from '../codeplug/hd2v1_radio.js';
-import { writeBlock, writeAddrBook, type AddrBookEntry } from './writer.js';
+import { writeBlock as writeBlockRaw, writeAddrBook, type AddrBookEntry } from './writer.js';
 import { ADDRBOOK_MAX } from '../codeplug/addrbook_csv.js';
 import { importRetevisCodeplug, isRetevisCodeplug, retevisMaxZone, type RetevisCodeplug } from '../codeplug/hd2_retevis.js';
-import { codeplugToJson, parseVfoChannels, writeVfoChannels, VFOCH_OFF, VFOCH_TYPE, VFOCH_BLOCK_LEN, applySettings, parseSettings, parseEncryption, applyEncryption, writeChannelData, parseRadioIds, writeRadioIdData, parseZones, writeZoneData, setZoneFormat, getZoneFormat, detectZoneFormat, parseContacts, writeContactData, parseRxGroups, writeRxGroupData, parseQuickText, writeQuickTextData, QUICKTEXT_TYPE, QUICKTEXT_BLOCK_LEN, parseFm, writeFmData, FM_TYPE, FM_BLOCK_LEN, parseFmSetting, applyFmSetting, type FmSettingEdit, parseOneTouch, writeOneTouchData, ONETOUCH_TYPE, ONETOUCH_BLOCK_LEN, parseScans, writeScanData, SCAN_TYPE, SCAN_BLOCK_LEN, parseDmrBasic, applyDmrBasic, DMRBASIC_TYPE, DMRBASIC_BLOCK_LEN, parseAlarms, writeAlarmData, ALARM_TYPE, ALARM_BLOCK_LEN, parseDtmf, writeDtmfData, DTMF_TYPE, DTMF_BLOCK_LEN, type DtmfEdit, parseDtmfSetting, applyDtmfSetting, type DtmfSettingEdit, parseVfoScan, applyVfoScan, VFOSCAN_TYPE, VFOSCAN_BLOCK_LEN, type VfoScanEdit, type ScanEdit, type DmrBasicEdit, type AlarmEdit, type QuickTextEdit, type FmEdit, type OneTouchEdit, BLOB_SIZE, SETTINGDATA_TYPE, CHDATA_TYPE, CHDATA_FULL_LEN, ENCRYPT_TYPE, ENC_BLOCK_LEN, RADIOID_TYPE, RADIOID_BLOCK_LEN, ZONE_TYPE, ZONE_BLOCK_LEN, CONTACT_TYPE, CONTACT_BLOCK_LEN, RXGROUP_TYPE, RXGROUP_BLOCK_LEN, OFF, type SettingsEdit, type ChannelEdit, type EncKey, type RadioIdEdit, type ZoneEdit, type ContactEdit, type RxGroupEdit } from '../codeplug/hd2.js';
+import { codeplugToJson, parseVfoChannels, writeVfoChannels, VFOCH_OFF, VFOCH_TYPE, VFOCH_BLOCK_LEN, applySettings, parseSettings, parseEncryption, applyEncryption, writeChannelData, parseRadioIds, writeRadioIdData, parseZones, writeZoneData, setZoneFormat, getZoneFormat, detectZoneFormat, parseContacts, contactsMarkedEmpty, writeContactData, parseRxGroups, writeRxGroupData, parseQuickText, writeQuickTextData, QUICKTEXT_TYPE, QUICKTEXT_BLOCK_LEN, parseFm, writeFmData, FM_TYPE, FM_BLOCK_LEN, parseFmSetting, applyFmSetting, type FmSettingEdit, parseOneTouch, writeOneTouchData, ONETOUCH_TYPE, ONETOUCH_BLOCK_LEN, parseScans, writeScanData, SCAN_TYPE, SCAN_BLOCK_LEN, parseDmrBasic, applyDmrBasic, DMRBASIC_TYPE, DMRBASIC_BLOCK_LEN, parseAlarms, writeAlarmData, ALARM_TYPE, ALARM_BLOCK_LEN, parseDtmf, writeDtmfData, DTMF_TYPE, DTMF_BLOCK_LEN, type DtmfEdit, parseDtmfSetting, applyDtmfSetting, type DtmfSettingEdit, parseVfoScan, applyVfoScan, VFOSCAN_TYPE, VFOSCAN_BLOCK_LEN, type VfoScanEdit, type ScanEdit, type DmrBasicEdit, type AlarmEdit, type QuickTextEdit, type FmEdit, type OneTouchEdit, BLOB_SIZE, SETTINGDATA_TYPE, CHDATA_TYPE, CHDATA_FULL_LEN, ENCRYPT_TYPE, ENC_BLOCK_LEN, RADIOID_TYPE, RADIOID_BLOCK_LEN, ZONE_TYPE, ZONE_BLOCK_LEN, CONTACT_TYPE, CONTACT_BLOCK_LEN, RXGROUP_TYPE, RXGROUP_BLOCK_LEN, OFF, type SettingsEdit, type ChannelEdit, type EncKey, type RadioIdEdit, type ZoneEdit, type ContactEdit, type RxGroupEdit } from '../codeplug/hd2.js';
 
 // esbuild bundles this file as CommonJS, so Node provides __dirname natively.
 declare const __dirname: string;
@@ -70,6 +71,12 @@ function createWindow() {
     title: 'MM ComTech CPS',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
   });
+  // The page asks to stay when there are changes that were neither saved nor written (renderer: beforeunload).
+  win.webContents.on('will-prevent-unload', (e) => {
+    const a = dialog.showMessageBoxSync(win!, { type: 'warning', buttons: ['Go back', 'Discard changes'], defaultId: 0, cancelId: 0, noLink: true,
+      message: 'Discard your changes?', detail: 'They have not been saved to a file or written to the radio.' });
+    if (a === 1) e.preventDefault();   // = let it close
+  });
   win.loadFile(path.join(__dirname, 'index.html'));
 }
 
@@ -81,6 +88,7 @@ export const toCu = (p: string) => p.replace('/dev/tty.', '/dev/cu.');
 function openPort(pathName: string, baud: number): Promise<void> {
   return new Promise((resolve, reject) => {
     port = new SerialPort({ path: toCu(pathName), baudRate: baud, autoOpen: false });
+    port.on('error', () => { /* a pulled cable must not end the app; the transfer in progress reports it */ });
     port.open((err) => (err ? reject(err) : resolve()));
   });
 }
@@ -121,6 +129,16 @@ ipcMain.handle('radio:connect', async (_e, pathName: string) => {
   } catch (e: any) { return { ok: false, error: String(e?.message ?? e) }; }
 });
 
+// For Write: use the open port, or open it (a codeplug opened from a file, or a cable that was unplugged and put back).
+ipcMain.handle('radio:ensure', async (_e, pathName: string) => {
+  try {
+    if (port?.isOpen && port.path === toCu(pathName)) return { ok: true };
+    if (port?.isOpen) await new Promise<void>((r) => port!.close(() => r()));
+    await openPort(pathName, DEFAULT_BAUD);
+    return { ok: true };
+  } catch (e: any) { return { ok: false, error: String(e?.message ?? e) }; }
+});
+
 ipcMain.handle('radio:disconnect', async () => {
   if (port?.isOpen) await new Promise<void>((r) => port!.close(() => r()));
   port = null;
@@ -137,6 +155,13 @@ ipcMain.handle('radio:handshake', async () => {
 
 let lastBlob: Buffer | null = null;
 let lastLengths: BlockLengths = {};
+let unread = new Set<number>();        // sections the radio didn't send: they hold nothing, so they must not be written
+const toVerify = new Set<number>();    // sections written since the last check
+async function writeBlock(p: SerialPort, type: number, data: Buffer, progress?: (phase: string, done: number, total: number) => void): Promise<void> {
+  if (unread.has(type)) throw new Error('the radio did not send this section when it was read, so it was not written. Read the radio again');
+  toVerify.add(type);
+  await writeBlockRaw(p, type, data, progress);
+}
 // V1 (.tw) working state: the original file bytes + parsed channels (with byte offsets), so Save
 // overlays only edited name/RX/TX in place and leaves every other byte identical.
 let lastTw: Buffer | null = null;
@@ -152,13 +177,13 @@ let lastV1Path: string | null = null;
 ipcMain.handle('radio:read', async () => {
   try {
     if (!port || !port.isOpen) return { ok: false, error: 'not connected' };
-    const { blob, lengths } = await readCodeplug(port, (phase, done, total) => {
+    const { blob, lengths, missing } = await readCodeplug(port, (phase, done, total) => {
       win?.webContents.send('read:progress', { phase, done, total });
     });
     setZoneFormat(detectZoneFormat(blob));   // auto-detect stock 48-byte vs MassiOS 80-byte zones from the data (no manual toggle)
     const parsed = codeplugToJson(blob);
-    lastBlob = blob; lastLengths = lengths;
-    return { ok: true, zoneFormat: getZoneFormat().rec === 80 ? 'massios' : 'stock', model: parsed.model, versions: parsed.versions, channelCount: parsed.channelCount, settings: parsed.settings, channels: parsed.channels, zones: parsed.zones, encryption: parsed.encryption, radioIds: parsed.radioIds, contacts: parsed.contacts, rxGroups: parsed.rxGroups, quickText: parsed.quickText, fm: parsed.fm, oneTouch: parsed.oneTouch, vfoChannels: parsed.vfoChannels, scans: parsed.scans, dmrBasic: parsed.dmrBasic, alarms: parsed.alarms, dtmf: parsed.dtmf, dtmfSetting: parsed.dtmfSetting, vfoScan: parsed.vfoScan, fmSetting: parsed.fmSetting };
+    lastBlob = blob; lastLengths = lengths; unread = new Set(missing); toVerify.clear();
+    return { ok: true, missing: missing.map((t) => BLOCKS.find((b) => b.type === t)?.name ?? String(t)), zoneFormat: getZoneFormat().rec === 80 ? 'massios' : 'stock', model: parsed.model, versions: parsed.versions, channelCount: parsed.channelCount, settings: parsed.settings, channels: parsed.channels, zones: parsed.zones, encryption: parsed.encryption, radioIds: parsed.radioIds, contacts: parsed.contacts, emptyContacts: contactsMarkedEmpty(lastBlob), rxGroups: parsed.rxGroups, quickText: parsed.quickText, fm: parsed.fm, oneTouch: parsed.oneTouch, vfoChannels: parsed.vfoChannels, scans: parsed.scans, dmrBasic: parsed.dmrBasic, alarms: parsed.alarms, dtmf: parsed.dtmf, dtmfSetting: parsed.dtmfSetting, vfoScan: parsed.vfoScan, fmSetting: parsed.fmSetting };
   } catch (e: any) { return { ok: false, error: String(e?.message ?? e) }; }
 });
 
@@ -189,9 +214,9 @@ ipcMain.handle('codeplug:hd2Blank', async () => {
       if (!fs.existsSync(p)) continue;
       const buf = fs.readFileSync(p);
       if (buf.length !== BLOB_SIZE) continue;
-      lastBlob = Buffer.from(buf); lastLengths = {};
+      lastBlob = Buffer.from(buf); lastLengths = {}; unread.clear(); toVerify.clear();
       const parsed = codeplugToJson(lastBlob);
-      return { ok: true, blank: true, model: parsed.model, versions: parsed.versions, channelCount: parsed.channelCount, settings: parsed.settings, channels: parsed.channels, zones: parsed.zones, encryption: parsed.encryption, radioIds: parsed.radioIds, contacts: parsed.contacts, rxGroups: parsed.rxGroups, quickText: parsed.quickText, fm: parsed.fm, oneTouch: parsed.oneTouch, vfoChannels: parsed.vfoChannels, scans: parsed.scans, dmrBasic: parsed.dmrBasic, alarms: parsed.alarms, dtmf: parsed.dtmf, dtmfSetting: parsed.dtmfSetting, vfoScan: parsed.vfoScan, fmSetting: parsed.fmSetting };
+      return { ok: true, blank: true, model: parsed.model, versions: parsed.versions, channelCount: parsed.channelCount, settings: parsed.settings, channels: parsed.channels, zones: parsed.zones, encryption: parsed.encryption, radioIds: parsed.radioIds, contacts: parsed.contacts, emptyContacts: contactsMarkedEmpty(lastBlob), rxGroups: parsed.rxGroups, quickText: parsed.quickText, fm: parsed.fm, oneTouch: parsed.oneTouch, vfoChannels: parsed.vfoChannels, scans: parsed.scans, dmrBasic: parsed.dmrBasic, alarms: parsed.alarms, dtmf: parsed.dtmf, dtmfSetting: parsed.dtmfSetting, vfoScan: parsed.vfoScan, fmSetting: parsed.fmSetting };
     } catch { /* try next */ }
   }
   return { ok: false, error: 'no bundled default codeplug' };
@@ -247,9 +272,9 @@ ipcMain.handle('codeplug:open', async () => {
   if (buf.length !== BLOB_SIZE) return { ok: false, error: `not an HD2 codeplug (${buf.length} bytes, expected ${BLOB_SIZE})` };
   // Match the zone layout the file was saved with; legacy .json / raw .bin carry no tag → auto-detect from the data.
   setZoneFormat(openZoneFmt ? openZoneFmt === 'massios' : detectZoneFormat(buf));
-  lastBlob = Buffer.from(buf); lastLengths = {};
+  lastBlob = Buffer.from(buf); lastLengths = {}; unread.clear(); toVerify.clear();
   const parsed = codeplugToJson(lastBlob);
-  return { ok: true, zoneFormat: getZoneFormat().rec === 80 ? 'massios' : 'stock', model: parsed.model, versions: parsed.versions, channelCount: parsed.channelCount, settings: parsed.settings, channels: parsed.channels, zones: parsed.zones, encryption: parsed.encryption, radioIds: parsed.radioIds, contacts: parsed.contacts, rxGroups: parsed.rxGroups, quickText: parsed.quickText, fm: parsed.fm, oneTouch: parsed.oneTouch, vfoChannels: parsed.vfoChannels, scans: parsed.scans, dmrBasic: parsed.dmrBasic, alarms: parsed.alarms, dtmf: parsed.dtmf, dtmfSetting: parsed.dtmfSetting, vfoScan: parsed.vfoScan, fmSetting: parsed.fmSetting };
+  return { ok: true, zoneFormat: getZoneFormat().rec === 80 ? 'massios' : 'stock', model: parsed.model, versions: parsed.versions, channelCount: parsed.channelCount, settings: parsed.settings, channels: parsed.channels, zones: parsed.zones, encryption: parsed.encryption, radioIds: parsed.radioIds, contacts: parsed.contacts, emptyContacts: contactsMarkedEmpty(lastBlob), rxGroups: parsed.rxGroups, quickText: parsed.quickText, fm: parsed.fm, oneTouch: parsed.oneTouch, vfoChannels: parsed.vfoChannels, scans: parsed.scans, dmrBasic: parsed.dmrBasic, alarms: parsed.alarms, dtmf: parsed.dtmf, dtmfSetting: parsed.dtmfSetting, vfoScan: parsed.vfoScan, fmSetting: parsed.fmSetting };
 });
 
 // Open an older Ailunce HD2 V1 codeplug (the Retevis ".tw" format). READ-ONLY: we decode and
@@ -1761,7 +1786,9 @@ ipcMain.handle('codeplug:save', async (_e, pending?: PendingEdits) => {
   // _zoneFormat records whether zones are the stock 48-byte or MassiOS 80-byte layout so Open reads them right.
   const blob = withPending(lastBlob, pending ?? {});   // a copy: the loaded image stays what the radio has until Write
   const out = { ...codeplugToJson(blob), _zoneFormat: getZoneFormat().rec === 80 ? 'massios' : 'stock', _rawBase64: blob.toString('base64') };
-  fs.writeFileSync(jsonPath, JSON.stringify(out, null, 2));
+  // write beside it first, so a full disk or a locked folder can't destroy the file being replaced
+  try { fs.writeFileSync(jsonPath + '.tmp', JSON.stringify(out, null, 2)); fs.renameSync(jsonPath + '.tmp', jsonPath); }
+  catch (e: any) { try { fs.unlinkSync(jsonPath + '.tmp'); } catch { /* not there */ } return { ok: false, error: String(e?.message ?? e) }; }
   return { ok: true, path: jsonPath };
 });
 
@@ -1980,6 +2007,18 @@ ipcMain.handle('radio:writeOneTouch', async (_e, items: OneTouchEdit[]) => {
     const data = lastBlob.subarray(OFF.oneTouch, OFF.oneTouch + ONETOUCH_BLOCK_LEN);
     await writeBlock(port, ONETOUCH_TYPE, Buffer.from(data), (phase, done, total) => win?.webContents.send('read:progress', { phase, done, total }));
     return { ok: true, oneTouch: parseOneTouch(lastBlob) };
+  } catch (e: any) { return { ok: false, error: String(e?.message ?? e) }; }
+});
+
+// Read back what was written and compare. Settings (6) and the VFO channels (9) are left out: the radio changes those itself.
+ipcMain.handle('radio:verify', async () => {
+  const types = [...toVerify].filter((t) => t !== SETTINGDATA_TYPE && t !== VFOCH_TYPE);
+  try {
+    if (!port || !port.isOpen) return { ok: false, error: 'not connected' };
+    if (!lastBlob) return { ok: false, error: 'read the radio first' };
+    const bad = types.length ? await verifyBlocks(port, types, lastBlob, (phase, done, total) => win?.webContents.send('read:progress', { phase, done, total })) : [];
+    toVerify.clear();
+    return { ok: true, checked: types.length, bad };
   } catch (e: any) { return { ok: false, error: String(e?.message ?? e) }; }
 });
 

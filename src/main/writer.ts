@@ -2,45 +2,23 @@
 // Per-block (safe): editing settings only rewrites the settings block.
 import type { SerialPort } from 'serialport';
 import { buildHandshake, buildHandshakePwd, handshakePwdRejected, buildWriteRequest, HD2_RADIO_ID } from '../protocol/rdtp.js';
+import { exchange, handshake } from './link.js';
 
 const PAGE = 1024;
-
-function exchange(port: SerialPort, frame: Uint8Array, maxMs = 1500): Promise<Buffer | null> {
-  return new Promise((resolve) => {
-    let buf = Buffer.alloc(0);
-    const onData = (d: Buffer) => {
-      buf = Buffer.concat([buf, d]);
-      if (buf.length >= 14) {
-        const len = buf[12] | (buf[13] << 8);
-        if (buf.length >= 14 + len + 3) { cleanup(); resolve(buf); }
-      }
-    };
-    const to = setTimeout(() => { cleanup(); resolve(buf.length ? buf : null); }, maxMs);
-    const cleanup = () => { port.off('data', onData); clearTimeout(to); };
-    port.on('data', onData);
-    port.write(Buffer.from(frame));
-  });
-}
-
-const isAck = (fr: Buffer | null) => !!fr && fr.length >= 4 && fr.subarray(0, 4).toString('latin1') === 'RDTP';
 
 export type Progress = (phase: string, done: number, total: number) => void;
 
 /** Write one data block (type) to the radio. `data` is the exact bytes for that block. */
 export async function writeBlock(port: SerialPort, type: number, data: Buffer, progress?: Progress, pwd?: string, tries = 3): Promise<void> {
-  const hs = await exchange(port, pwd ? buildHandshakePwd(HD2_RADIO_ID, pwd, true) : buildHandshake(HD2_RADIO_ID), 1800);
+  const hs = await handshake(port, pwd ? buildHandshakePwd(HD2_RADIO_ID, pwd, true) : buildHandshake(HD2_RADIO_ID));
   if (handshakePwdRejected(hs)) throw new Error('PWD_REQUIRED');   // the radio has a writing password (OEM asks for it)
-  if (!isAck(hs)) throw new Error('handshake failed — is the radio on and cabled?');
+  if (!hs) throw new Error('handshake failed — is the radio on and cabled?');
 
   const pageCount = Math.max(1, Math.ceil(data.length / PAGE));
   progress?.('Writing', 0, pageCount);
   for (let p = 0; p < pageCount; p++) {
     const page = data.subarray(p * PAGE, Math.min((p + 1) * PAGE, data.length));
-    let ack: Buffer | null = null;
-    for (let attempt = 0; attempt < tries && !isAck(ack); attempt++) {
-      ack = await exchange(port, buildWriteRequest(type, p, pageCount, page));
-    }
-    if (!isAck(ack)) throw new Error(`write not acknowledged (page ${p + 1}/${pageCount})`);
+    if (!await exchange(port, buildWriteRequest(type, p, pageCount, page), { tries })) throw new Error(`write not acknowledged (page ${p + 1}/${pageCount})`);
     progress?.('Writing', p + 1, pageCount); // report pages COMPLETED, so % reaches 100
   }
 }

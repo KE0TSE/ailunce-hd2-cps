@@ -479,3 +479,8 @@ capture of the OEM frmLOGO. Full writeup: `docs/POWERON_LOGO.md`, memory `refere
 - **HD2 V3 contact byte 16, bit 4 = "empty slot"** (KE0TSE, 2026-12-26, V3.2.1 `FUN_030399cc`): set, the radio treats the contact as
   blank (Contacts menu empty, "Tx Error NONE" on every channel using it) though a read returns it intact. New records start as 0xff, so
   1.1.0 and older wrote 0xF0|type for every added or imported contact. Working contacts are 0x0T or 0xET. Round-trip tests can't see this.
+- **1.1.2 (2026-12-26) deep debug, rules to keep:** (1) V3 lists are referred to by position. Never splice, sort or replace `contacts`,
+  `rxGroups`, `radioIds`, `scans`, `dtmf`, `alarms`, `quickText` or `zones` directly: go through `v3ContactOp` / `v3…Op`, which move the
+  links. (2) One Touch contact = 0-based list position (firmware `FUN_0306a2f0`; an OEM-written record agreed). (3) All HD2 serial traffic goes through
+  `src/main/link.ts` (complete frame + CRC + retry). A lost page is an error, never 0xff filler. (4) Write reads lists back
+  (`radio:verify`); settings and VFO blocks are not compared because the radio changes them. Not yet run on a real radio when written.

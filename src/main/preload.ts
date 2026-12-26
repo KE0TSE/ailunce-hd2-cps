@@ -123,6 +123,8 @@ contextBridge.exposeInMainWorld('radio', {
   dm32Info: (): Promise<{ ok: boolean; error?: string; info?: Record<string, string> }> => ipcRenderer.invoke('radio:dm32Info'),
   picOpenBin: (): Promise<{ ok: boolean; error?: string; path?: string; bytes?: number; data?: string }> => ipcRenderer.invoke('picture:openBin'),
   picSaveBin: (b64: string): Promise<{ ok: boolean; error?: string; path?: string }> => ipcRenderer.invoke('picture:saveBin', b64),
+  ensure: (path: string): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('radio:ensure', path),
+  verify: (): Promise<{ ok: boolean; error?: string; checked?: number; bad?: number[] }> => ipcRenderer.invoke('radio:verify'),
   onProgress: (cb: (p: { phase: string; done: number; total: number }) => void) =>
     ipcRenderer.on('read:progress', (_e, p) => cb(p)),
 });

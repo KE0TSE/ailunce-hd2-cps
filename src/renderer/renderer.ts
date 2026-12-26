@@ -258,6 +258,8 @@ declare global {
       picSaveBin(b64: string): Promise<{ ok: boolean; error?: string; path?: string }>;
       readV1Logo(): Promise<{ ok: boolean; error?: string; data?: string; bytes?: number; blockOffset?: number; candidates?: Array<{ block: number; ff: number; zero: number; distinct: number; ok: boolean }> }>;
       writeV1Logo(b64: string): Promise<{ ok: boolean; error?: string }>;
+      ensure(path: string): Promise<{ ok: boolean; error?: string }>;
+      verify(): Promise<{ ok: boolean; error?: string; checked?: number; bad?: number[] }>;
       onProgress(cb: (p: { phase: string; done: number; total: number }) => void): void;
     };
   }
@@ -3525,7 +3527,8 @@ $('read').onclick = async () => {
   }
   const path = $<HTMLSelectElement>('ports').value;
   if (!path || path.startsWith('—')) { setStatus('bad', 'no radio — plug in the cable'); return; }
-  const readBtn = $<HTMLButtonElement>('read'); readBtn.disabled = true;
+  if (v3Unsaved() && !confirm(V3_DISCARD)) { setBusy(false); setStatus('idle', 'ready'); return; }
+  const readBtn = $<HTMLButtonElement>('read'); readBtn.disabled = true; setBusy(true);
   setStatus('idle', 'connecting…');
   $('rows').innerHTML = '<tr><td colspan="14" class="placeholder">Reading from radio…</td></tr>';
   const c = await window.radio.connect(path);
@@ -3533,10 +3536,17 @@ $('read').onclick = async () => {
   setStatus('ok', 'reading');
   const r = await window.radio.read();
   readBtn.disabled = false;
-  if (!r.ok) { setStatus('bad', 'read failed'); $('rows').innerHTML = `<tr><td colspan="14" class="placeholder">Read failed: ${esc(r.error ?? '')}</td></tr>`; return; }
+  if (!r.ok) {
+    setStatus('bad', 'read failed: ' + (r.error ?? ''));
+    if (codeplugLoaded) renderGrid(); else $('rows').innerHTML = `<tr><td colspan="14" class="placeholder">Read failed: ${esc(r.error ?? '')}</td></tr>`;   // what was open is still open
+    return;
+  }
   setStatus('ok', 'done'); $('progress').textContent = '';
   populate(r);
-  codeplugLoaded = true;
+  codeplugLoaded = true; v3Saved = v3State();
+  const lost = (r as any).missing as string[] | undefined, hidden = Number((r as any).emptyContacts ?? 0);
+  if (lost?.length) setStatus('bad', `Read, but the radio did not send: ${lost.join(', ')}. Read again before you change those`);
+  else if (hidden) { contactsDirty = true; setStatus('ok', `The radio is ignoring ${hidden} contact${hidden === 1 ? '' : 's'} written by an older version of this app. Click Write to repair ${hidden === 1 ? 'it' : 'them'}`); }
   ($('save') as HTMLButtonElement).disabled = false;
 };
 
@@ -7121,7 +7131,7 @@ function dm32ChannelsFromCsv(rows: string[][]): Channel[] {
 $('tb-export').onclick = () => {
   if (currentRadioModel() === 'mototrbo') { trboExportCsv(); return; }
   if (dm32Mode) { dmCsvDownload('Channel.csv', [DM32_CH_CSV_HEAD.split(','), ...dm32ChannelCsvRows()]); return; }
-  const rows = channels.map((c) => [String(c.num), csvField(c.name), label(MODES, c.modeCode), c.rxMHz.toFixed(5), c.txMHz.toFixed(5), label(PWS, c.pwCode), label(BWS, c.bwCode), toneLabel(c.rxTone), toneLabel(c.txTone), String(c.colorCode), label(SLOTS, c.slot), label(ADMITS, c.admit), String(c.tot), label(CONTACT_TYPES, c.txContactType), String(c.txContact), String(c.rxGroup), String(c.scanList)].join(','));
+  const rows = channels.map((c) => [String(c.num), csvField(c.name), label(MODES, c.modeCode), c.rxMHz.toFixed(5), c.txMHz.toFixed(5), label(PWS, c.pwCode), label(BWS, c.bwCode), toneLabel(c.rxTone), toneLabel(c.txTone), String(c.colorCode), label(SLOTS, c.slot), label(ADMITS, c.admit), String(c.tot), label(CONTACT_TYPES, c.txContactType), isV3() && !c.txContactValid ? '' : String(c.txContact), String(c.rxGroup), String(c.scanList)].join(','));
   const blob = new Blob([[CH_CSV_HEAD.join(',')].concat(rows).join('\n')], { type: 'text/csv' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'channels.csv'; a.click(); URL.revokeObjectURL(a.href);
 };
@@ -7186,13 +7196,20 @@ $('tb-file').addEventListener('change', async (e) => {
   if (dm32Mode) { ($<HTMLInputElement>('tb-file')).value = ''; try { const next = dm32ChannelsFromCsv(rows); if (!next.length) throw new Error('no channels in file'); channels = next; channelsDirty = true; selIdx = 0; markCh(); renderGrid(); setStatus('ok', `Import successful! (${next.length} channels)`); } catch (err: any) { alert('Import failed: ' + (err?.message ?? err)); } return; }
   const start = /name/i.test(rows[0][1] ?? '') || /no/i.test(rows[0][0] ?? '') ? 1 : 0;
   channels = rows.slice(start).filter((r) => (r[1] ?? '').trim() !== '' || (r[3] ?? '').trim() !== '').map((r, i) => {
-    const c = blankChannel(); c.num = i + 1;
+    // V3: the No. column is the channel's place in the radio (zones refer to it), and what the file doesn't carry is kept
+    const no = parseInt(r[0], 10), old = isV3() ? channels.find((x) => x.num === no) : undefined;
+    const c = old ? { ...old } : blankChannel(); c.num = isV3() && no >= 1 && no <= V3_CH_SLOTS ? no : i + 1;
     c.name = (r[1] ?? '').slice(0, 14); c.modeCode = rlabel(MODES, r[2] ?? ''); c.rxMHz = parseFloat(r[3]) || 0; c.txMHz = parseFloat(r[4]) || 0;
     c.pwCode = rlabel(PWS, r[5] ?? ''); c.bwCode = rlabel(BWS, r[6] ?? ''); c.rxTone = toneFromLabel(r[7] ?? ''); c.txTone = toneFromLabel(r[8] ?? '');
     c.colorCode = parseInt(r[9], 10) || 0; c.slot = rlabel(SLOTS, r[10] ?? ''); c.admit = rlabel(ADMITS, r[11] ?? ''); c.tot = parseInt(r[12], 10) || 0;
-    c.txContactType = rlabel(CONTACT_TYPES, r[13] ?? ''); c.txContact = parseInt(r[14], 10) || 0; c.txContactValid = c.txContact > 0; c.rxGroup = parseInt(r[15], 10) || 0; c.scanList = parseInt(r[16], 10) || 0;
+    c.txContactType = rlabel(CONTACT_TYPES, r[13] ?? ''); { const had = c.txContactValid, was = c.txContact, n = parseInt(r[14], 10); c.txContact = n || 0; c.txContactValid = isV3() ? n >= 0 && (n > 0 || !old || had || was !== n) : n > 0; } c.rxGroup = parseInt(r[15], 10) || 0; c.scanList = parseInt(r[16], 10) || 0;
     return c;
   });
+  if (isV3()) {   // two rows with one number: the first keeps it, the others take free places
+    const used = new Set<number>(); let free = 1;
+    for (const c of channels) { if (used.has(c.num)) { while (used.has(free) || channels.some((x) => x.num === free)) free++; c.num = free; } used.add(c.num); }
+    channels.sort((a, b) => a.num - b.num);
+  }
   selIdx = channels.length ? 0 : -1; markCh(); renderGrid(); $('chStatus').textContent = `${channels.length} channels (imported)`;
   ($<HTMLInputElement>('tb-file')).value = '';
 });
@@ -7210,15 +7227,15 @@ const skipHdr = (rows: string[][]) => (/name/i.test(rows[0][0] ?? '') ? 1 : 0);
 
 $('zn-export').onclick = () => csvDownload('zones.csv', ['Name', 'Channels'], zones.map((z) => [csvField(z.name), z.channels.join(';')]));
 $('zn-import').onclick = () => ($<HTMLInputElement>('zn-file')).click();
-onCsvFile('zn-file', (rows) => { zones = rows.slice(skipHdr(rows)).filter((r) => (r[0] ?? '').trim()).map((r) => ({ name: (r[0] ?? '').slice(0, 14), channels: numList(r[1] ?? '') })); zonesDirty = true; znSel = -1; renderZones(); });
+onCsvFile('zn-file', (rows) => { const load = () => { zones = rows.slice(skipHdr(rows)).filter((r) => (r[0] ?? '').trim()).map((r) => ({ name: (r[0] ?? '').slice(0, 14), channels: numList(r[1] ?? '') })); if (isV3() && zones.length > v3ZoneMax()) { alert(`The file has ${zones.length} zones, but the radio holds ${v3ZoneMax()}. Only the first ${v3ZoneMax()} were loaded.`); zones = zones.slice(0, v3ZoneMax()); } }; if (isV3()) v3ZoneOp(load, v3ByName); else load(); zonesDirty = true; znSel = -1; renderZones(); });
 
 $('rg-export').onclick = () => csvDownload('rx-groups.csv', ['Name', 'Contacts'], rxGroups.map((g) => [csvField(g.name), g.members.join(';')]));
 $('rg-import').onclick = () => ($<HTMLInputElement>('rg-file')).click();
-onCsvFile('rg-file', (rows) => { rxGroups = rows.slice(skipHdr(rows)).filter((r) => (r[0] ?? '').trim()).map((r, i) => ({ num: i + 1, name: (r[0] ?? '').slice(0, 16), members: (r[1] ?? '').split(/[;| ]+/).map((n) => parseInt(n, 10)).filter((n) => !isNaN(n)) })); rxGroupsDirty = true; rgSel = -1; renderRxGroups(); });
+onCsvFile('rg-file', (rows) => { const load = () => { rxGroups = rows.slice(skipHdr(rows)).filter((r) => (r[0] ?? '').trim()).map((r, i) => ({ num: i + 1, name: (r[0] ?? '').slice(0, 16), members: (r[1] ?? '').split(/[;| ]+/).map((n) => parseInt(n, 10)).filter((n) => !isNaN(n)) })); }; if (isV3()) v3RxGroupOp(load, v3ByName); else load(); rxGroupsDirty = true; rgSel = -1; renderRxGroups(); });
 
 $('sc-export').onclick = () => csvDownload('scan-lists.csv', ['Name', 'Scan Mode', 'Condition', 'TX Mode', 'Hang', 'TX Ch', 'Priority 1', 'Priority 2', 'Talkback', 'Channels'], scans.map((s) => [csvField(s.name), label(VFO_SCANMODE, s.scanMode), label(VFO_SCANCOND, s.scanCond), label(VFO_SPECIFYTX, s.txMode), String(s.hangTime), String(s.txChannel), String(s.priCh1), String(s.priCh2), s.talkback ? 'Yes' : 'No', s.channels.join(';')]));
 $('sc-import').onclick = () => ($<HTMLInputElement>('sc-file')).click();
-onCsvFile('sc-file', (rows) => { scans = rows.slice(skipHdr(rows)).filter((r) => (r[0] ?? '').trim()).map((r, i) => ({ num: i + 1, name: (r[0] ?? '').slice(0, 14), scanMode: rlabel(VFO_SCANMODE, r[1] ?? ''), scanCond: rlabel(VFO_SCANCOND, r[2] ?? ''), txMode: rlabel(VFO_SPECIFYTX, r[3] ?? ''), hangTime: parseInt(r[4], 10) || 0, txChannel: parseInt(r[5], 10) || 0, priCh1: parseInt(r[6], 10) || 0, priCh2: parseInt(r[7], 10) || 0, talkback: /^(yes|true|1)$/i.test((r[8] ?? '').trim()), channels: numList(r[9] ?? '') })); scansDirty = true; scSel = -1; renderScans(); });
+onCsvFile('sc-file', (rows) => { const load = () => { scans = rows.slice(skipHdr(rows)).filter((r) => (r[0] ?? '').trim()).map((r, i) => ({ num: i + 1, name: (r[0] ?? '').slice(0, 14), scanMode: rlabel(VFO_SCANMODE, r[1] ?? ''), scanCond: rlabel(VFO_SCANCOND, r[2] ?? ''), txMode: rlabel(VFO_SPECIFYTX, r[3] ?? ''), hangTime: parseInt(r[4], 10) || 0, txChannel: parseInt(r[5], 10) || 0, priCh1: parseInt(r[6], 10) || 0, priCh2: parseInt(r[7], 10) || 0, talkback: /^(yes|true|1)$/i.test((r[8] ?? '').trim()), channels: numList(r[9] ?? '') })); }; if (isV3()) v3ScanOp(load, v3ByName); else load(); scansDirty = true; scSel = -1; renderScans(); });
 
 // ---- Channel Edit modal ----
 let draft: Channel | null = null;
@@ -8578,7 +8595,13 @@ $('write').onclick = async () => {
     if (!codeplugLoaded) { setStatus('ok', 'nothing to write — Read or Open a codeplug first'); return; }
     markAllDirty(); reflash = true; // re-flash the whole loaded codeplug so you can write again
   }
+  const trouble = v3Trouble();
+  if (trouble.length && !confirm(`Some of this won't work on the radio:\n\n${trouble.slice(0, 8).join('\n')}${trouble.length > 8 ? `\n…and ${trouble.length - 8} more` : ''}\n\nWrite anyway?`)) return;
+  const wpath = $<HTMLSelectElement>('ports').value;
+  if (!wpath || wpath.startsWith('—')) { setStatus('bad', 'no radio — plug in the cable'); return; }
   btn.disabled = true;
+  const link = await window.radio.ensure(wpath);
+  if (!link.ok) { btn.disabled = false; setStatus('bad', 'could not open the port: ' + (link.error ?? '')); return; }
   const jobs: string[] = [];
   if (settingsDirty) jobs.push('settings');
   if (channelsDirty) jobs.push('channels');
@@ -8617,12 +8640,35 @@ $('write').onclick = async () => {
     if (fmDirty) { const r = await window.radio.writeFm(fm); if (!r.ok) throw new Error('FM: ' + r.error); if (r.fm) fm = r.fm; fmDirty = false; renderFm(); }
     if (oneTouchDirty) { const r = await window.radio.writeOneTouch(oneTouch); if (!r.ok) throw new Error('one touch: ' + r.error); if (r.oneTouch) oneTouch = r.oneTouch; oneTouchDirty = false; renderOneTouch(); }
     if (encDirty) { const r = await window.radio.applyEncryption(encryption); if (!r.ok) throw new Error('keys: ' + r.error); if (r.encryption) encryption = r.encryption; encDirty = false; renderEnc(); }
-    setStatus('ok', 'written ✓ — power-cycle the radio'); $('progress').textContent = '';
+    const v = await window.radio.verify(); $('progress').textContent = '';
+    if (!v.ok) setStatus('ok', `written, but it could not be read back to check (${v.error ?? ''}). Turn the radio off and on`);
+    else if (v.bad?.length) { v3Resend(v.bad); setStatus('bad', `Written, but these read back differently: ${v.bad.map((t) => V3_BLOCK[t] ?? t).join(', ')}. Click Write to send them again`); }
+    else { v3Saved = v3State(); setStatus('ok', 'written and checked ✓ Turn the radio off and on to use it'); }
   } catch (e: any) { setStatus('bad', String(e?.message ?? e)); }
   progressTarget = null; setBusy(false);
   btn.textContent = '⬆ Write';
   btn.disabled = false;
 };
+
+const V3_BLOCK: Record<number, string> = { 7: 'zones', 8: 'channels', 11: 'scan lists', 12: 'VFO scan', 13: 'alarms', 14: 'FM', 15: 'DTMF', 30: 'radio IDs', 32: 'contacts', 33: 'RX groups', 34: 'DMR basic', 35: 'keys', 36: 'quick text', 37: 'One Touch' };
+function v3Resend(types: number[]) {
+  const has = (t: number) => types.includes(t);
+  if (has(7)) zonesDirty = true; if (has(8)) channelsDirty = true; if (has(11)) scansDirty = true; if (has(12)) vfoScanDirty = true; if (has(13)) alarmsDirty = true; if (has(14)) fmDirty = true; if (has(15)) dtmfDirty = true;
+  if (has(30)) radioIdsDirty = true; if (has(32)) contactsDirty = true; if (has(33)) rxGroupsDirty = true; if (has(34)) dmrBasicDirty = true; if (has(35)) encDirty = true; if (has(36)) quickTextDirty = true; if (has(37)) oneTouchDirty = true;
+}
+/** Things the radio would accept and then not work with, in the user's words. */
+function v3Trouble(): string[] {
+  if (!isV3()) return [];
+  const out: string[] = [], name = (c: { name: string }, i: number) => c.name || String(i + 1);
+  contacts.forEach((c, i) => { if (c.callType !== 2 && !c.dmrId) out.push(`Contact ${i + 1} "${c.alias}" has no Call ID`); });
+  channels.forEach((c, i) => { if (c.modeCode === 1 && c.txContactValid && c.txContactType === 0 && !contacts[c.txContact]) out.push(`Channel "${name(c, i)}" uses a contact that doesn't exist`); });
+  const slots = new Set(channels.map((c) => c.num));
+  zones.forEach((z, i) => { const n = z.channels.filter((x) => !slots.has(x)).length;
+    if (n) out.push(`Zone "${name(z, i)}" lists ${n} empty channel${n === 1 ? '' : 's'}`);
+    if (z.channels.length > zoneMaxCh) out.push(`Zone "${name(z, i)}" has ${z.channels.length} channels; only the first ${zoneMaxCh} are kept`); });
+  if (zones.length > v3ZoneMax()) out.push(`${zones.length} zones: only the first ${v3ZoneMax()} are kept`);
+  return out;
+}
 
 // ---- encryption keys ----
 let encryption: EncKey[] = [];
@@ -8699,6 +8745,7 @@ $('enc-import').onclick = () => v3ImportCsv((rows) => {
 });
 
 // ---- zones (master list + two-column move-over editor) ----
+const v3ZoneMax = () => (zoneMaxCh === 32 ? 38 : 64);
 let zoneMaxCh = 16;  // channels-per-zone cap: 16 stock, 32 in MassiOS M1.0 mode
 let znSel = -1;
 const chName = (num: number) => { const c = v1Mode ? channels[num - 1] : (channels.find((x) => x.num === num) ?? channels[num - 1]); return c ? `${num}  ${c.name || '—'}` : String(num); };
@@ -8754,6 +8801,85 @@ function renderV1Zones() {
   ($('znv1-sup') as HTMLButtonElement).onclick = () => mv(-1);
   ($('znv1-sdn') as HTMLButtonElement).onclick = () => mv(1);
 }
+const V3_DISCARD = 'Discard your changes?\n\nThey have not been saved to a file or written to the radio.';
+// ---- HD2 V3: keep links pointing at the same row ----
+// Channels, RX groups, One Touch and Band A/B refer to rows of other lists by position, so deleting, sorting or importing a
+// list must move those links along (like dm32ContactOp). A link whose row is gone becomes "none", never the row that took its place.
+/** Run `op` on a list; returns old position → new position (-1 = gone). `same` finds a row again after an import replaced it (strict = an exact match, tried first). */
+function v3Moved<T>(get: () => T[], op: () => void, same?: (a: T, b: T, strict: boolean) => boolean): (i: number) => number {
+  const before = get().slice(); op();
+  const after = get(), pos = new Map(after.map((x, i) => [x, i] as [T, number]));
+  const to = before.map((x) => pos.get(x) ?? (same ? after.findIndex((y) => same(x, y, true)) : -1)).map((n, i) => (n < 0 && same ? after.findIndex((y) => same(before[i], y, false)) : n));
+  return (i) => (i >= 0 && i < to.length ? to[i] : i);
+}
+const v3ChannelsAndVfos = (): Channel[] => [...channels, ...v3Vfos];
+const v3GpsInBook = (c: Channel, byte: number) => { try { return !!c.raw && (atob(c.raw).charCodeAt(byte) & 0x08) !== 0; } catch { return false; } };   // address-book link, not this list
+function v3ContactOp(op: () => void, same?: (a: Contact, b: Contact, strict: boolean) => boolean) {
+  const to = v3Moved(() => contacts, op, same); contactsDirty = true;
+  let ch = false, vfo = false;
+  for (const c of v3ChannelsAndVfos()) {
+    let hit = false;
+    if (c.txContactValid && c.txContactType === 0) { const n = to(c.txContact); if (n !== c.txContact) { hit = true; if (n < 0) { c.txContactValid = false; c.txContact = 0; } else c.txContact = n; } }
+    for (const [k, byte] of [['gpsContact', 52], ['stunContact', 56], ['wakeContact', 59]] as const) {
+      if (c[k] < 0 || v3GpsInBook(c, byte)) continue;
+      const n = to(c[k]); if (n !== c[k]) { hit = true; c[k] = n; }
+    }
+    if (hit) { if (c.num > V3_CH_SLOTS) vfo = true; else ch = true; }
+  }
+  if (ch || vfo) channelsDirty = true; if (vfo) v3VfoDirty = true;
+  for (const g of rxGroups) { const m = g.members.map(to).filter((i) => i >= 0); if (m.join() !== g.members.join()) { g.members = m; rxGroupsDirty = true; } }
+  for (const o of oneTouch) if (o.enabled && o.contactType === 0 && o.contact !== 0xffffff) { const n = to(o.contact); if (n !== o.contact) { o.contact = n < 0 ? 0xffffff : n; oneTouchDirty = true; } }
+  renderGrid(); renderRxGroups(); renderOneTouch();
+}
+/** Same for the lists a channel points at. `base` = number of the first row, `gone` = value for a row that no longer exists. */
+function v3ChannelLinkOp(key: 'rxGroup' | 'radioId' | 'scanList' | 'dtmfSystem' | 'emergencySystem', base: number, gone: number, to: (i: number) => number) {
+  for (const c of v3ChannelsAndVfos()) {
+    const i = c[key] - base; if (i < 0) continue;
+    const n = to(i), v = n < 0 ? gone : n + base; if (v === c[key]) continue;
+    c[key] = v; channelsDirty = true; if (c.num > V3_CH_SLOTS) v3VfoDirty = true;
+  }
+  renderGrid();
+}
+const v3ByName = (a: { name: string }, b: { name: string }) => a.name === b.name;
+const v3RxGroupOp = (op: () => void, same?: typeof v3ByName) => { v3ChannelLinkOp('rxGroup', 1, 0, v3Moved(() => rxGroups, op, same)); rxGroupsDirty = true; };
+const v3RadioIdOp = (op: () => void) => { v3ChannelLinkOp('radioId', 1, 1, v3Moved(() => radioIds, op, (a, b) => a.id === b.id)); radioIdsDirty = true; };
+const v3DtmfOp = (op: () => void) => { v3ChannelLinkOp('dtmfSystem', 0, 15, v3Moved(() => dtmf, op)); dtmfDirty = true; };
+const v3AlarmOp = (op: () => void) => { v3ChannelLinkOp('emergencySystem', 0, 255, v3Moved(() => alarms, op)); alarmsDirty = true; };
+const v3ScanOp = (op: () => void, same?: typeof v3ByName) => {
+  const to = v3Moved(() => scans, op, same); v3ChannelLinkOp('scanList', 0, 127, to); scansDirty = true;
+  const w = window as any, en = Number(w.__v3ScanEn ?? 0), n = Math.max(0, to(en)); if (n !== en) { w.__v3ScanEn = n; settingsDirty = true; }
+};
+const v3QuickTextOp = (op: () => void) => {
+  const to = v3Moved(() => quickText, op, (a, b) => a.text === b.text); quickTextDirty = true;
+  for (const o of oneTouch) if (o.enabled && o.quickText !== 255) { const n = to(o.quickText); if (n !== o.quickText) { o.quickText = n < 0 ? 255 : n; oneTouchDirty = true; } }
+  renderOneTouch();
+};
+const v3ZoneOp = (op: () => void, same?: typeof v3ByName) => {
+  const to = v3Moved(() => zones as { name: string }[], op, same); zonesDirty = true;
+  const zoneOpts: [number, string][] = [[4095, 'All Channel'], ...zones.map((z, i): [number, string] => [i, z.name])];
+  for (const [k, ck] of [['aZone', 'aCh'], ['bZone', 'bCh']] as const) {
+    const el = document.getElementById(k) as HTMLSelectElement | null; if (!el || el.value === '') continue;
+    const old = parseInt(el.value, 10), n = old === 4095 ? old : to(old), v = n < 0 ? 0 : n;
+    fillSelect(k, v, zoneOpts);
+    if (v !== old) settingsDirty = true;
+    const ch = document.getElementById(ck) as HTMLSelectElement | null, list = zones[v]?.channels ?? [];
+    if (n < 0 && ch && list.length && !list.includes(parseInt(ch.value, 10) + 1)) { fillSelect(ck, list[0] - 1, v3ChOpts()); settingsDirty = true; }
+  }
+};
+/** The Delete question, naming what still uses the row. */
+function v3UsedBy(kind: 'contact' | 'rxGroup' | 'radioId' | 'scanList' | 'dtmfSystem' | 'emergencySystem' | 'quickText', i: number): string {
+  const parts: string[] = []; const list = v3ChannelsAndVfos();
+  const add = (n: number, one: string, many: string) => { if (n) parts.push(`${n} ${n === 1 ? one : many}`); };
+  if (kind === 'contact') {
+    add(list.filter((c) => c.modeCode === 1 && c.txContactValid && c.txContactType === 0 && c.txContact === i).length, 'channel', 'channels');
+    add(rxGroups.filter((g) => g.members.includes(i)).length, 'RX group', 'RX groups');
+    add(oneTouch.filter((o) => o.enabled && o.contactType === 0 && o.contact === i).length, 'One Touch call', 'One Touch calls');
+  } else if (kind === 'quickText') add(oneTouch.filter((o) => o.enabled && o.quickText === i).length, 'One Touch call', 'One Touch calls');
+  else { const base = kind === 'rxGroup' || kind === 'radioId' ? 1 : 0; add(list.filter((c) => c[kind] === i + base).length, 'channel', 'channels'); }
+  if (!parts.length) return '';
+  return `\n\nIt is used by ${parts.join(', ')}. ${kind === 'radioId' ? 'They will use the first Radio ID instead.' : 'They will be set to none.'}`;
+}
+
 // HD2 V3 "Zone List" = OEM grid: No. · Area Name (inline, 12 chars) · Channel Count · Operation (✎ "Channel List" checkbox
 // dialog · 🗑). Add (default "Zone<N>", max 64) · Export · Import. The OEM keeps the last zone and at least one channel per zone.
 function renderV3Zones() {
@@ -8763,12 +8889,12 @@ function renderV3Zones() {
   v3ListScreen(host, {
     cols: ['No.', 'Area Name', 'Channel Count'],
     rows: zones.map((z) => [`<input class="zv-name" maxlength="12" value="${esc(z.name)}" style="width:160px">`, String(z.channels.length)]),
-    onAdd: () => { if (zones.length >= 64) return; zones.push({ name: `Zone${zones.length + 1}`, channels: channels.length ? [channels[0].num] : [] }); zonesDirty = true; renderV3Zones(); },
+    onAdd: () => { if (zones.length >= v3ZoneMax()) { alert(`The radio holds ${v3ZoneMax()} zones${zoneMaxCh === 32 ? ' with 32-channel zones' : ''}.`); return; } zones.push({ name: `Zone${zones.length + 1}`, channels: channels.length ? [channels[0].num] : [] }); zonesDirty = true; renderV3Zones(); },
     onExport: () => ($('zn-export') as HTMLButtonElement).click(), onImport: () => ($('zn-import') as HTMLButtonElement).click(),
     onEdit: (i) => v3PickDialog('Channel List', channels.map((c): [number, string] => [c.num, c.name || String(c.num)]), zones[i].channels, zoneMaxCh, (sel) => {
       if (!sel.length) { setStatus('bad', 'A zone must keep at least one channel (as in the OEM).'); return; }
       zones[i].channels = sel; zonesDirty = true; renderV3Zones(); }),
-    onDelete: (i) => { zones.splice(i, 1); zonesDirty = true; renderV3Zones(); }, keepLast: true,
+    onDelete: (i) => { v3ZoneOp(() => zones.splice(i, 1)); renderV3Zones(); }, keepLast: true,
     wire: (tr, i) => tr.querySelector<HTMLInputElement>('.zv-name')!.addEventListener('input', (e) => { zones[i].name = (e.target as HTMLInputElement).value; zonesDirty = true; }),
   });
 }
@@ -8931,8 +9057,8 @@ function renderV3RadioIds() {
     rows: radioIds.map((d) => [`<input class="rv-id" inputmode="numeric" maxlength="8" value="${d.id >= 0xffffffff ? '' : d.id}" style="width:120px">`, `<input class="rv-name" maxlength="12" value="${esc(d.alias)}" style="width:160px">`]),
     onAdd: () => { if (radioIds.length >= 32) return; radioIds.push({ num: radioIds.length + 1, alias: `Radio ID ${radioIds.length + 1}`, id: 1 }); radioIdsDirty = true; renderV3RadioIds(); },
     onExport: () => v3ExportCsv('radio-ids.csv', ['No.', 'Radio ID', 'Radio Name'], radioIds.map((d, i) => [i + 1, d.id, d.alias])),
-    onImport: () => v3ImportCsv((rows) => { radioIds = rows.slice(0, 32).map((r, i) => ({ num: i + 1, id: parseInt(r[1] ?? '0', 10) || 0, alias: (r[2] ?? '').slice(0, 12) })); radioIdsDirty = true; renderV3RadioIds(); }),
-    onDelete: (i) => { radioIds.splice(i, 1); radioIds.forEach((d, k) => { d.num = k + 1; }); radioIdsDirty = true; renderV3RadioIds(); }, keepLast: true,
+    onImport: () => v3ImportCsv((rows) => { v3RadioIdOp(() => { radioIds = rows.slice(0, 32).map((r, i) => ({ num: i + 1, id: parseInt(r[1] ?? '0', 10) || 0, alias: (r[2] ?? '').slice(0, 12) })); }); renderV3RadioIds(); }),
+    usedBy: (i) => v3UsedBy('radioId', i), onDelete: (i) => { v3RadioIdOp(() => radioIds.splice(i, 1)); radioIds.forEach((d, k) => { d.num = k + 1; }); renderV3RadioIds(); }, keepLast: true,
     wire: (tr, i) => {
       tr.querySelector<HTMLInputElement>('.rv-id')!.addEventListener('input', (e) => { const t = e.target as HTMLInputElement; t.value = t.value.replace(/\D/g, '').slice(0, 8); radioIds[i].id = parseInt(t.value, 10) || 0; radioIdsDirty = true; });
       tr.querySelector<HTMLInputElement>('.rv-name')!.addEventListener('input', (e) => { radioIds[i].alias = (e.target as HTMLInputElement).value; radioIdsDirty = true; });
@@ -9038,9 +9164,9 @@ function renderV3Contacts() {
       `<input class="cv-id" inputmode="numeric" value="${c.callType === 2 ? '' : c.dmrId}" style="width:100px"${c.callType === 2 ? ' disabled' : ''}>`,
       `<input class="cv-city" maxlength="16" value="${esc(c.city ?? '')}" style="width:100px">`, `<input class="cv-state" maxlength="16" value="${esc(c.state ?? '')}" style="width:100px">`,
       `<input class="cv-country" maxlength="16" value="${esc(c.country ?? '')}" style="width:100px">`]),
-    onAdd: () => { contacts.push({ num: contacts.length + 1, alias: `Contact${contacts.length + 1}`, callType: 0, dmrId: 1, city: '', state: '', country: '' }); contactsDirty = true; renderV3Contacts(); },
+    onAdd: () => { if (contacts.length >= 5000) return; contacts.push({ num: contacts.length + 1, alias: `Contact${contacts.length + 1}`, callType: 0, dmrId: 1, city: '', state: '', country: '' }); contactsDirty = true; renderV3Contacts(); },
     onExport: () => ($('ct-export') as HTMLButtonElement).click(), onImport: () => ($('ct-import') as HTMLButtonElement).click(),
-    onDelete: (i) => { contacts.splice(i, 1); contactsDirty = true; renderV3Contacts(); }, keepLast: true,
+    usedBy: (i) => v3UsedBy('contact', i), onDelete: (i) => { v3ContactOp(() => contacts.splice(i, 1)); renderV3Contacts(); }, keepLast: true,
     wire: (tr, i) => {
       const c = contacts[i]; const q = <T extends HTMLElement>(s2: string) => tr.querySelector<T>(s2)!;
       q<HTMLInputElement>('.cv-alias').addEventListener('input', (e) => { c.alias = (e.target as HTMLInputElement).value; contactsDirty = true; });
@@ -9053,8 +9179,8 @@ function renderV3Contacts() {
   });
   host.querySelectorAll<HTMLButtonElement>('button[data-cs]').forEach((b) => b.addEventListener('click', () => {
     const k = b.dataset.cs!; const d = v3CtSort[k];
-    contacts.sort((x, y) => d * (k === 'no' ? x.num - y.num : k === 'alias' ? x.alias.localeCompare(y.alias) : x.dmrId - y.dmrId));
-    v3CtSort[k] = -d; contactsDirty = true; renderV3Contacts();
+    v3ContactOp(() => contacts.sort((x, y) => d * (k === 'no' ? x.num - y.num : k === 'alias' ? x.alias.localeCompare(y.alias) : x.dmrId - y.dmrId)));
+    v3CtSort[k] = -d; renderV3Contacts();
   }));
 }
 // DM-32 talk-group structural ops: channels, VFOs and RX groups reference contacts by list position, so re-map them by
@@ -9233,10 +9359,13 @@ $('ct-file').addEventListener('change', async (e) => {
     $('ctStatus').textContent = `Import successful! (${next.length})`; ($<HTMLInputElement>('ct-file')).value = ''; return;
   }
   const start = /alias/i.test(rows[0][0] ?? '') ? 1 : 0;
-  contacts = rows.slice(start).filter((r) => r.some((c) => c.trim() !== '')).map((r, i) => ({
+  const next = rows.slice(start).filter((r) => r.some((c) => c.trim() !== '')).map((r, i) => ({
     num: i + 1, alias: (r[0] ?? '').slice(0, 16), callType: parseInt(r[1] ?? '0', 10) || 0, dmrId: parseInt(r[2] ?? '0', 10) || 0,
     city: (r[3] ?? '').slice(0, 16), state: (r[4] ?? '').slice(0, 16), country: (r[5] ?? '').slice(0, 16),
   }));
+  if (isV3()) {   // channels keep their contact: found again by call type + ID
+    v3ContactOp(() => { contacts = next.slice(0, 5000); }, (a, b, strict) => a.callType === b.callType && a.dmrId === b.dmrId && (!strict || a.alias === b.alias));   // two contacts may share an ID
+  } else contacts = next;
   ctSel = -1; contactsDirty = true; renderContacts(); $('ctStatus').textContent = `${contacts.length} contacts (imported)`;
   ($<HTMLInputElement>('ct-file')).value = '';
 });
@@ -9329,7 +9458,7 @@ function renderV3RxGroups() {
     onAdd: () => { if (rxGroups.length >= 250) return; rxGroups.push({ num: rxGroups.length + 1, name: `Rx Group List ${rxGroups.length + 1}`, members: [] }); rxGroupsDirty = true; renderV3RxGroups(); },
     onExport: () => ($('rg-export') as HTMLButtonElement).click(), onImport: () => ($('rg-import') as HTMLButtonElement).click(),
     onEdit: (i) => v3PickDialog('RX Group Members', contacts.map((c, k): [number, string] => [k, c.alias]).filter(([k]) => contacts[k].callType === 0), rxGroups[i].members, 64, (sel) => { rxGroups[i].members = sel; rxGroupsDirty = true; renderV3RxGroups(); }),
-    onDelete: (i) => { rxGroups.splice(i, 1); rxGroups.forEach((g, k) => { g.num = k + 1; }); rxGroupsDirty = true; renderV3RxGroups(); }, keepLast: true,
+    usedBy: (i) => v3UsedBy('rxGroup', i), onDelete: (i) => { v3RxGroupOp(() => rxGroups.splice(i, 1)); rxGroups.forEach((g, k) => { g.num = k + 1; }); renderV3RxGroups(); }, keepLast: true,
     wire: (tr, i) => tr.querySelector<HTMLInputElement>('.gv-name')!.addEventListener('input', (e) => { rxGroups[i].name = (e.target as HTMLInputElement).value; rxGroupsDirty = true; }),
   });
 }
@@ -9448,8 +9577,8 @@ function renderV3QuickText() {
     cols: ['No.', 'Quick Text'], rows: quickText.map((q) => [`<input class="qv" maxlength="100" value="${esc(q.text)}" style="width:100%;min-width:480px">`]),
     onAdd: () => { if (quickText.length >= 50) return; quickText.push({ num: quickText.length + 1, text: `Message ${quickText.length + 1}` }); quickTextDirty = true; renderV3QuickText(); },
     onExport: () => v3ExportCsv('quick-text.csv', ['No.', 'Quick Text'], quickText.map((q, i) => [i + 1, q.text])),
-    onImport: () => v3ImportCsv((rows) => { quickText = rows.slice(0, 50).map((r, i) => ({ num: i + 1, text: (r[1] ?? r[0] ?? '').slice(0, 100) })); quickTextDirty = true; renderV3QuickText(); }),
-    onDelete: (i) => { quickText.splice(i, 1); quickText.forEach((q, k) => { q.num = k + 1; }); quickTextDirty = true; renderV3QuickText(); }, keepLast: true,
+    onImport: () => v3ImportCsv((rows) => { v3QuickTextOp(() => { quickText = rows.slice(0, 50).map((r, i) => ({ num: i + 1, text: (r[1] ?? r[0] ?? '').slice(0, 100) })); }); renderV3QuickText(); }),
+    usedBy: (i) => v3UsedBy('quickText', i), onDelete: (i) => { v3QuickTextOp(() => quickText.splice(i, 1)); quickText.forEach((q, k) => { q.num = k + 1; }); renderV3QuickText(); }, keepLast: true,
     wire: (tr, i) => tr.querySelector<HTMLInputElement>('.qv')!.addEventListener('input', (e) => { quickText[i].text = (e.target as HTMLInputElement).value; quickTextDirty = true; }),
   });
 }
@@ -9852,7 +9981,7 @@ function renderV3Dtmf() {
       `<input type="checkbox" class="dv-enc"${d.encodingEnable ? ' checked' : ''}>`, `<input type="checkbox" class="dv-dec"${d.decodingEnable ? ' checked' : ''}>`,
       ...Array.from({ length: 10 }, (_, k) => `<input class="dv-fc" data-k="${k}" maxlength="14" value="${esc(d.fastCalls?.[k] ?? '')}" style="width:110px">`)]),
     onAdd: () => { if (dtmf.length >= 4) return; dtmf.push({ num: dtmf.length + 1, name: `System${dtmf.length + 1}`, codeLength: 0, signaling: 0, groupCode: 0, intermediateCode: 0, encodingEnable: true, decodingEnable: true, fastCalls: Array.from({ length: 10 }, () => '') }); dtmfDirty = true; renderV3Dtmf(); },
-    onDelete: (i) => { dtmf.splice(i, 1); dtmf.forEach((d, k) => { d.num = k + 1; }); dtmfDirty = true; renderV3Dtmf(); }, keepLast: true,
+    usedBy: (i) => v3UsedBy('dtmfSystem', i), onDelete: (i) => { v3DtmfOp(() => dtmf.splice(i, 1)); dtmf.forEach((d, k) => { d.num = k + 1; }); renderV3Dtmf(); }, keepLast: true,
     wire: (tr, i) => {
       const d = dtmf[i]; const q = <T extends HTMLElement>(c: string) => tr.querySelector<T>(c)!;
       q<HTMLInputElement>('.dv-name').addEventListener('input', (e) => { d.name = (e.target as HTMLInputElement).value; dtmfDirty = true; });
@@ -9927,7 +10056,7 @@ function renderV3Alarms() {
   v3ListScreen(host, {
     cols: ['No.', 'AlarmSheetName', 'Alarm Type', 'Alarm Mode', 'Alarm Revert Channel', 'Local Alarm Tone', 'Alarm Cycle', 'Alarm Duration[s]', 'Alarm Interval[s]', 'Alarm MIC Time[s]'], rows,
     onAdd: () => { if (alarms.length >= 8) return; ($('al-add') as HTMLButtonElement).onclick?.call($('al-add') as HTMLButtonElement, new PointerEvent('click')); },
-    onDelete: (i) => { alarms.splice(i, 1); alarmsDirty = true; renderAlarms(); }, keepLast: true,
+    usedBy: (i) => v3UsedBy('emergencySystem', i), onDelete: (i) => { v3AlarmOp(() => alarms.splice(i, 1)); renderAlarms(); }, keepLast: true,
     wire: (tr, i) => {
       const a = alarms[i]; const q = <T extends HTMLElement>(c: string) => tr.querySelector<T>(c);
       q<HTMLInputElement>('.al-name')?.addEventListener('input', (e) => { a.name = (e.target as HTMLInputElement).value; alarmsDirty = true; });
@@ -9979,7 +10108,7 @@ const SCAN_MAX_CH = 100;
 let scSel = -1;
 // ── HD2 V3 OEM list conventions (RetevisCps 1.4.7): buttons Add · Export · Import above a grid whose rows are edited in place,
 // with an Operation column (✎ members dialog where the OEM has one, 🗑 delete — the OEM keeps the last row). Shared helper.
-function v3ListScreen(host: HTMLElement, o: { above?: string; cols: string[]; rows: string[][]; onAdd?: () => void; onExport?: () => void; onImport?: () => void; onEdit?: (i: number) => void; onDelete?: (i: number) => void; keepLast?: boolean; wire?: (tr: HTMLTableRowElement, i: number) => void }) {
+function v3ListScreen(host: HTMLElement, o: { above?: string; cols: string[]; rows: string[][]; onAdd?: () => void; onExport?: () => void; onImport?: () => void; onEdit?: (i: number) => void; onDelete?: (i: number) => void; usedBy?: (i: number) => string; keepLast?: boolean; wire?: (tr: HTMLTableRowElement, i: number) => void }) {
   const n = o.rows.length;
   host.innerHTML = `<div class="v3list"><div class="v3btns">${o.onAdd ? '<button data-v3="add">Add</button>' : ''}${o.onExport ? '<button data-v3="exp">Export</button>' : ''}${o.onImport ? '<button data-v3="imp">Import</button>' : ''}</div>${o.above ?? ''}
     <div class="gridwrap" style="max-height:calc(100vh - 240px)"><table class="grid"><thead><tr>${o.cols.map((c) => `<th>${esc(c)}</th>`).join('')}${o.onEdit || o.onDelete ? '<th>Operation</th>' : ''}</tr></thead>
@@ -9990,7 +10119,7 @@ function v3ListScreen(host: HTMLElement, o: { above?: string; cols: string[]; ro
   host.querySelectorAll<HTMLTableRowElement>('tbody tr[data-i]').forEach((tr) => {
     const i = parseInt(tr.dataset.i!, 10);
     tr.querySelector<HTMLButtonElement>('[data-op="edit"]')?.addEventListener('click', () => o.onEdit!(i));
-    tr.querySelector<HTMLButtonElement>('[data-op="del"]')?.addEventListener('click', () => { if (confirm('Delete this row?')) o.onDelete!(i); });
+    tr.querySelector<HTMLButtonElement>('[data-op="del"]')?.addEventListener('click', () => { if (confirm('Delete this row?' + (o.usedBy?.(i) ?? ''))) o.onDelete!(i); });
     o.wire?.(tr, i);
   });
 }
@@ -10108,7 +10237,7 @@ function renderV3Scans() {
     onAdd: () => { if (scans.length >= 16) return; scans.push({ num: scans.length + 1, name: `Scan-${scans.length + 1}`, channels: [], txMode: 0, scanCond: 0, hangTime: 0, talkback: false, txChannel: 1, priCh1: 0, priCh2: 0, scanMode: 0 } as ScanList); scansDirty = true; renderV3Scans(); },
     onExport: () => ($('sc-export') as HTMLButtonElement).click(), onImport: () => ($('sc-import') as HTMLButtonElement).click(),
     onEdit: (i) => v3PickDialog('Scan Channel List', channels.map((c): [number, string] => [c.num, c.name || String(c.num)]), scans[i].channels, SCAN_MAX_CH, (sel) => { scans[i].channels = sel; scansDirty = true; renderV3Scans(); }),
-    onDelete: (i) => { scans.splice(i, 1); scansDirty = true; renderV3Scans(); }, keepLast: true,
+    usedBy: (i) => v3UsedBy('scanList', i), onDelete: (i) => { v3ScanOp(() => scans.splice(i, 1)); renderV3Scans(); }, keepLast: true,
     wire: (tr, i) => {
       const s = scans[i]; const q = <T extends HTMLElement>(c: string) => tr.querySelector<T>(c)!;
       q<HTMLInputElement>('.sv-name').addEventListener('input', (e) => { s.name = (e.target as HTMLInputElement).value; scansDirty = true; });
@@ -10247,7 +10376,7 @@ function renderOneTouch() {
   setCount('c-ot', oneTouch.length ? String(oneTouch.filter((o) => o.enabled).length) : '');
   // 1:1 the RetevisCps OneTouchCall page: NO. | Call Mode | Call List Type | Call List | Call Type | Quick Text, with the OEM's
   // per-cell option gating (Mode None → only None downstream; List Type None → Call Type/Quick Text None; Call Type ≠ Quick
-  // Text → Quick Text None) and the OEM OnChange cascades. Call List = Priority-contact dropdown (value = contact number) for
+  // Text → Quick Text None) and the OEM OnChange cascades. Call List = Priority-contact dropdown (value = its place in the list, from 0) for
   // Priority, or a 1-based address-book index box (1..500000, 6 digits) for Local — same as the OEM.
   const NONE = 255, NOCONTACT = 0xffffff, ABOOK_MAX = 500000;
   // OEM OnInitializedAsync runs CallListTypeOnChange(item, flag:true) + CallTypeOnChange(item) on every row: normalise the
@@ -10259,7 +10388,7 @@ function renderOneTouch() {
   }
   const sel = (opts: [number, string][], v: number) => opts.map(([val, l]) => `<option value="${val}"${val === v ? ' selected' : ''}>${esc(l)}</option>`).join('');
   const qtAll: [number, string][] = [[NONE, 'None'], ...quickText.map((_q, i): [number, string] => [i, `Quick Text${i + 1}`])];
-  const prio: [number, string][] = contacts.map((c): [number, string] => [c.num, c.alias]);
+  const prio: [number, string][] = contacts.map((c, i): [number, string] => [i, c.alias]);   // the radio counts contacts from 0, like a channel's TX contact
   const only = (opts: [number, string][], keep: boolean) => keep ? opts : opts.filter(([v]) => v === NONE);
   const rowHtml = (o: OneTouch, i: number) => {
     const mode = o.enabled ? 0 : NONE;
@@ -10438,6 +10567,7 @@ $('open').onclick = async () => {
   // MOTOTRBO selected → open an OEM .ctb codeplug file (read-only import).
   if (currentRadioModel() === 'mototrbo') { await openMototrboFile(); return; }
   v1Mode = false;
+  if (v3Unsaved() && !confirm(V3_DISCARD)) { setStatus('idle', 'ready'); return; }
   const r = await window.radio.open();
   if (!r.ok) { setStatus(r.error === 'canceled' ? 'idle' : 'bad', r.error === 'canceled' ? 'ready' : 'open failed: ' + (r.error ?? '')); return; }
   // Zone layout (stock 48-byte vs MassiOS 80-byte) is auto-detected by the backend and surfaced in populate() — no toggle.
@@ -10449,7 +10579,7 @@ $('open').onclick = async () => {
     return;
   }
   setStatus('ok', 'loaded file — click Write to flash it to the radio'); populate(r); ($('save') as HTMLButtonElement).disabled = false;
-  codeplugLoaded = true;
+  codeplugLoaded = true; v3Saved = v3State();
   // Opened codeplugs are a full replacement: mark every section pending so one Write flashes the whole thing.
   markAllDirty();
 };
@@ -10464,15 +10594,26 @@ $('save').onclick = async () => {
     } else { $('progress').textContent = r.error === 'canceled' ? '' : 'save failed: ' + (r.error ?? ''); }
     return;
   }
-  const r = await window.radio.save({
-    settings: settingsDirty ? buildSettingsEdit() : undefined, channels: channelsDirty ? channels : undefined, vfos: v3VfoDirty ? v3Vfos : undefined, zones: zonesDirty ? zones : undefined,
-    radioIds: radioIdsDirty ? radioIds : undefined, contacts: contactsDirty ? contacts : undefined, rxGroups: rxGroupsDirty ? rxGroups : undefined, quickText: quickTextDirty ? quickText : undefined,
-    scans: scansDirty ? scans : undefined, dmrBasic: dmrBasicDirty ? buildDmrBasic() : undefined, alarms: alarmsDirty ? alarms : undefined, dtmf: dtmfDirty ? dtmf : undefined,
-    dtmfSetting: dtmfSettingDirty && dtmfSetting ? buildDtmfSetting() : undefined, vfoScan: vfoScanDirty && vfoScan ? buildVfoScan() : undefined, fmSetting: fmSettingDirty && fmSetting ? buildFmSetting() : undefined,
-    fm: fmDirty ? fm : undefined, oneTouch: oneTouchDirty ? oneTouch : undefined, encryption: encDirty ? encryption : undefined,
-  });
+  const r = await window.radio.save(v3Pending(false));
+  if (r.ok) v3Saved = v3State();
   $('progress').textContent = r.ok ? 'saved ✓' : (r.error === 'canceled' ? '' : 'save failed: ' + (r.error ?? ''));
+  if (!r.ok && r.error !== 'canceled') setStatus('bad', 'The codeplug was NOT saved: ' + (r.error ?? ''));
 };
+/** Changes not written to the radio yet, by section. `all` = every section, changed or not. */
+function v3Pending(all: boolean) {
+  return {
+    settings: (all || settingsDirty) ? buildSettingsEdit() : undefined, channels: (all || channelsDirty) ? channels : undefined, vfos: (all || v3VfoDirty) ? v3Vfos : undefined, zones: (all || zonesDirty) ? zones : undefined,
+    radioIds: (all || radioIdsDirty) ? radioIds : undefined, contacts: (all || contactsDirty) ? contacts : undefined, rxGroups: (all || rxGroupsDirty) ? rxGroups : undefined, quickText: (all || quickTextDirty) ? quickText : undefined,
+    scans: (all || scansDirty) ? scans : undefined, dmrBasic: (all || dmrBasicDirty) ? buildDmrBasic() : undefined, alarms: (all || alarmsDirty) ? alarms : undefined, dtmf: (all || dtmfDirty) ? dtmf : undefined,
+    dtmfSetting: (all || dtmfSettingDirty) && dtmfSetting ? buildDtmfSetting() : undefined, vfoScan: (all || vfoScanDirty) && vfoScan ? buildVfoScan() : undefined, fmSetting: (all || fmSettingDirty) && fmSetting ? buildFmSetting() : undefined,
+    fm: (all || fmDirty) ? fm : undefined, oneTouch: (all || oneTouchDirty) ? oneTouch : undefined, encryption: (all || encDirty) ? encryption : undefined,
+  };
+}
+/** Everything on the HD2 screens as text: compared with the last saved/written/opened state to spot unsaved work. */
+const v3State = () => JSON.stringify(v3Pending(true));
+let v3Saved = '';
+const v3Unsaved = () => isV3() && codeplugLoaded && v3State() !== v3Saved;
+window.addEventListener('beforeunload', (e) => { if (v3Unsaved()) { e.preventDefault(); e.returnValue = false; } });
 
 // ---- firmware: boot image + power-on tone ----
 let fwBaseLoaded = false;
@@ -10555,6 +10696,8 @@ $('fw-flash').onclick = async () => {
   }
   if ($<HTMLInputElement>('fw-zone32').checked && zoneMaxCh !== 32
     && !confirm('The 32-channel firmware needs 32-channel zones on the radio, or it may not start.\n\nThe codeplug open now has 16-channel zones. Open your 32-channel codeplug and Write it to the radio first, then flash.\n\nFlash anyway?')) return;
+  if (!$<HTMLInputElement>('fw-zone32').checked && codeplugLoaded && zoneMaxCh === 32
+    && !confirm('The 32-channel zones box is NOT ticked, but the codeplug open now has 32-channel zones.\n\nThe radio would show blank or wrong channel names. Tick the box, unless you are going back to stock firmware on purpose.\n\nFlash without it anyway?')) return;
   if (!confirm('Flash firmware to the radio?\n\nThe radio must be in DFU mode (power off, hold PTT+PF1, power on).\nHave your stock recovery .bin ready — a failed flash is fixed by re-entering DFU and flashing again.\n\nDo not unplug the cable during the flash.')) return;
   const btn = $<HTMLButtonElement>('fw-flash'); btn.disabled = true;
   ($<HTMLButtonElement>('fw-probe')).disabled = true;

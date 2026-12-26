@@ -1,3 +1,5 @@
+import { takeFrame, frameCrcGood } from '../main/link.js';
+import { sameInUse } from '../main/reader.js';
 import { BLOB_SIZE } from '../codeplug/layout.js';
 // Protocol self-test — prints the HD2 handshake frame and checks invariants.
 // Run:  npm run verify
@@ -2697,8 +2699,19 @@ console.log('\nMOTOTRBO channel codec round-trip:');
   const blob = Buffer.alloc(BLOB_SIZE, 0xff), rec = (i: number) => 206116 + 2 + 5000 * 2 + i * 68 + 16;
   const old = Buffer.alloc(68, 0); old[16] = 0xf1;
   writeContactData(blob, [{ alias: 'NEW', callType: 1, dmrId: 9990 }, { alias: 'OLD', callType: 0, dmrId: 91, raw: old.toString('base64') }] as any);
-  check('HD2 V3: new contacts are not marked empty', blob[rec(0)] === 0xe1);
+  check('HD2 V3: new contacts are not marked empty', blob[rec(0)] === 0x01);
   check('HD2 V3: contacts saved marked empty are repaired', blob[rec(1)] === 0xe0);
+}
+
+// ── HD2 link: only complete, undamaged replies count, and a list read back is compared by its used records ──
+{
+  const f = Buffer.from(buildFrame(new Uint8Array([32, 2, 0, 0, 1, 0, 9, 9]))), bad = Buffer.from(f); bad[16] ^= 1;
+  check('HD2 link: frame found after noise, cut frame refused', takeFrame(Buffer.concat([Buffer.from([1, 2]), f]))?.equals(f) === true && takeFrame(f.subarray(0, f.length - 1)) === null);
+  check('HD2 link: damaged reply detected', frameCrcGood(f) && !frameCrcGood(bad));
+  const blob = Buffer.alloc(BLOB_SIZE, 0xff); writeContactData(blob, [{ alias: 'A', callType: 0, dmrId: 91 }] as any);
+  const want = blob.subarray(206116, 206116 + 12000), got = Buffer.from(want); got[10002 + 68 + 5] = 0;
+  check('HD2 check: an empty slot may differ', sameInUse(32, want, got)); got[10002 + 17] ^= 1;
+  check('HD2 check: a used record may not', !sameInUse(32, want, got));
 }
 
 console.log(fails === 0 ? '\nALL PASS' : `\n${fails} FAILED`);
