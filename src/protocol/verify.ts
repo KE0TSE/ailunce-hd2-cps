@@ -1,5 +1,6 @@
 // Protocol self-test — prints the HD2 handshake frame and checks invariants.
 // Run:  npm run verify
+import { addrBookFromCsv } from '../codeplug/addrbook_csv.js';
 import { PROFILES as FW_PROFILES, zone32Edits, applyZone32, patchFirmware, hasZone32, firmwareProfile, baseVersionMatches } from '../firmware/patch.js';
 import { importRetevisCodeplug, isRetevisCodeplug, retevisMaxZone } from '../codeplug/hd2_retevis.js';
 import { applySettings as applyV3Settings, parseSettings as parseV3Settings, parseZones, detectZoneFormat, setZoneFormat, getZoneFormat } from '../codeplug/hd2.js';
@@ -2664,6 +2665,15 @@ console.log('\nMOTOTRBO channel codec round-trip:');
   check('Retevis import: refuses >16 channels on the stock layout and zones pointing at empty channels', fails16(file(all, [dmr])) && fails16(file([0])));
   check('Retevis import: recognizes the file and its fullest zone', isRetevisCodeplug(file(all)) && !isRetevisCodeplug({ _rawBase64: '' }) && retevisMaxZone(file(all)) === 32);
   setZoneFormat(false);
+}
+
+// ── HD2 V3 address book CSV ──
+{
+  const own = addrBookFromCsv([['Alias', 'CallType', 'DMR ID', 'City', 'State', 'Country'], ['N0CALL Pat', '1', '1234567', 'Town', 'State', 'Land'], ['N0CALL Pat', '1', '1234567', '', '', '']]);
+  const rid = addrBookFromCsv([['RADIO_ID', 'CALLSIGN', 'FIRST_NAME', 'LAST_NAME', 'CITY', 'STATE', 'COUNTRY'], ['1234567', 'N0CALL', 'Pat', '', 'Town', 'State', 'Land']]);
+  check('Address book CSV: own export and RadioID user.csv give the same entry; duplicate skipped', JSON.stringify(own.entries) === JSON.stringify(rid.entries) && own.skipped === 1 && own.entries[0].dmrId === 1234567 && own.entries[0].callType === 1);
+  let refused = false; try { addrBookFromCsv([['Alias', 'CallType', 'DMR ID', 'City', 'State', 'Country'], ['N0CALL', '1234567', '0', 'Land', 'Town', 'State']]); } catch { refused = true; }
+  check('Address book CSV: IDs in the wrong column are refused, not loaded as zeros', refused);
 }
 
 console.log(fails === 0 ? '\nALL PASS' : `\n${fails} FAILED`);

@@ -27,7 +27,7 @@ const isAck = (fr: Buffer | null) => !!fr && fr.length >= 4 && fr.subarray(0, 4)
 export type Progress = (phase: string, done: number, total: number) => void;
 
 /** Write one data block (type) to the radio. `data` is the exact bytes for that block. */
-export async function writeBlock(port: SerialPort, type: number, data: Buffer, progress?: Progress, pwd?: string): Promise<void> {
+export async function writeBlock(port: SerialPort, type: number, data: Buffer, progress?: Progress, pwd?: string, tries = 3): Promise<void> {
   const hs = await exchange(port, pwd ? buildHandshakePwd(HD2_RADIO_ID, pwd, true) : buildHandshake(HD2_RADIO_ID), 1800);
   if (handshakePwdRejected(hs)) throw new Error('PWD_REQUIRED');   // the radio has a writing password (OEM asks for it)
   if (!isAck(hs)) throw new Error('handshake failed — is the radio on and cabled?');
@@ -37,7 +37,7 @@ export async function writeBlock(port: SerialPort, type: number, data: Buffer, p
   for (let p = 0; p < pageCount; p++) {
     const page = data.subarray(p * PAGE, Math.min((p + 1) * PAGE, data.length));
     let ack: Buffer | null = null;
-    for (let attempt = 0; attempt < 3 && !isAck(ack); attempt++) {
+    for (let attempt = 0; attempt < tries && !isAck(ack); attempt++) {
       ack = await exchange(port, buildWriteRequest(type, p, pageCount, page));
     }
     if (!isAck(ack)) throw new Error(`write not acknowledged (page ${p + 1}/${pageCount})`);
@@ -60,5 +60,5 @@ export async function writeAddrBook(port: SerialPort, contacts: AddrBookEntry[],
     const id = c.dmrId >>> 0; buf[o + 17] = id & 0xff; buf[o + 18] = (id >> 8) & 0xff; buf[o + 19] = (id >> 16) & 0xff;
     wstr(o + 20, 16, c.city); wstr(o + 36, 16, c.state); wstr(o + 52, 16, c.country);
   }
-  await writeBlock(port, 31, buf, progress, pwd);
+  await writeBlock(port, 31, buf, progress, pwd, 8);   // thousands of pages: one slow page must not end the whole write
 }

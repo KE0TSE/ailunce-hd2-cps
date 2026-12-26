@@ -1,5 +1,6 @@
 // Pure UI — talks to the main process via the preload `radio` bridge.
 export {};
+import { addrBookFromCsv } from '../codeplug/addrbook_csv.js';
 import { BFF8HP_SETTINGS_SCHEMA } from '../codeplug/bff8hp.js';
 import { type BfMem, type BfCol, BF_COLS, BF_COL_LABELS, bfMemFromChannel, bfChannelFromMem, bfNewMem, bfCell, bfCellRaw, bfHidden, bfChoices, bfSetCell, bfValidate, bfCsvExport, bfCsvImport, chirpFreq, chirpParseFreq, BF_CROSS, BF_DUPLEXES } from '../codeplug/bff8hp_chirp.js';
 import { DM32CsvContact, DM32_CSV_MAX_DEFAULT, dm32CsvToText, dm32CsvFromText } from '../codeplug/dm32_csvdb';
@@ -9820,12 +9821,11 @@ $('ab-export').onclick = () => {
 $('ab-import').onclick = () => ($<HTMLInputElement>('ab-file')).click();
 $('ab-file').addEventListener('change', async (e) => {
   const f = (e.target as HTMLInputElement).files?.[0]; if (!f) return;
-  const rows = parseCsv(await f.text()); if (!rows.length) return;
-  const start = /alias/i.test(rows[0][0] ?? '') ? 1 : 0; // skip header if present
-  addrBook = rows.slice(start).filter((r) => r.some((c) => c.trim() !== '')).map((r) => ({
-    alias: (r[0] ?? '').slice(0, 16), callType: parseInt(r[1] ?? '0', 10) || 0, dmrId: parseInt(r[2] ?? '0', 10) || 0,
-    city: (r[3] ?? '').slice(0, 16), state: (r[4] ?? '').slice(0, 16), country: (r[5] ?? '').slice(0, 16),
-  }));
+  try {
+    const r = addrBookFromCsv(parseCsv(await f.text()));
+    addrBook = r.entries;
+    setStatus('ok', `loaded ${r.entries.length.toLocaleString()} contacts${r.skipped ? `, skipped ${r.skipped.toLocaleString()} without a usable name or ID` : ''}. Click Write Contacts to send them`);
+  } catch (err: any) { setStatus('bad', 'address book: ' + String(err?.message ?? err)); ($<HTMLInputElement>('ab-file')).value = ''; return; }
   abSel = -1; renderAddrBook();
   ($<HTMLInputElement>('ab-file')).value = '';
 });

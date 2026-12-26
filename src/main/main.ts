@@ -53,6 +53,7 @@ import { encodeV1AddrBook, parseV1AddrBook, v1AddrBookWriteAreas, AB_BITMAP_BLOC
 import { TwImageSession, twToImage, imageToTw, TW_FREQSET_OFFSET, composeImageFromRead, writeImageToRadio } from '../codeplug/hd2v1_twimage.js';
 import { readV1, writeV1Channels, writeV1RadioIds, writeV1Contacts, writeV1Settings, writeV1Zones, writeV1RxGroupLists, writeV1QuickText, parseV1Freqset, encodeV1Freqset, V1_IARU, CHAN_BLOCK_BASE, CONTACT_BLOCK, ZONE_BLOCK, RXGL_BLOCK, QT_BLOCK, CONFIG_PAGES, SLOT_OFFSET, SLOT_STRIDE, ZONE_REGION_BLOCKS, RXGL_REGION_BLOCKS, QT_REGION_BLOCKS, CONTACT_REGION_BLOCKS, parseV1Contacts, V1_SETTINGS, type V1ReadResult, type V1Channel, type V1RadioId, type V1Contact, type V1Zone, type V1RxGroupList, type V1QuickText, type V1OneKeyCall, type V1Encryption, type V1Dtmf, type V1Fm, type V1Vfos, type V1Freqset } from '../codeplug/hd2v1_radio.js';
 import { writeBlock, writeAddrBook, type AddrBookEntry } from './writer.js';
+import { ADDRBOOK_MAX } from '../codeplug/addrbook_csv.js';
 import { importRetevisCodeplug, isRetevisCodeplug, retevisMaxZone, type RetevisCodeplug } from '../codeplug/hd2_retevis.js';
 import { codeplugToJson, parseVfoChannels, writeVfoChannels, VFOCH_OFF, VFOCH_TYPE, VFOCH_BLOCK_LEN, applySettings, parseSettings, parseEncryption, applyEncryption, writeChannelData, parseRadioIds, writeRadioIdData, parseZones, writeZoneData, setZoneFormat, getZoneFormat, detectZoneFormat, parseContacts, writeContactData, parseRxGroups, writeRxGroupData, parseQuickText, writeQuickTextData, QUICKTEXT_TYPE, QUICKTEXT_BLOCK_LEN, parseFm, writeFmData, FM_TYPE, FM_BLOCK_LEN, parseFmSetting, applyFmSetting, type FmSettingEdit, parseOneTouch, writeOneTouchData, ONETOUCH_TYPE, ONETOUCH_BLOCK_LEN, parseScans, writeScanData, SCAN_TYPE, SCAN_BLOCK_LEN, parseDmrBasic, applyDmrBasic, DMRBASIC_TYPE, DMRBASIC_BLOCK_LEN, parseAlarms, writeAlarmData, ALARM_TYPE, ALARM_BLOCK_LEN, parseDtmf, writeDtmfData, DTMF_TYPE, DTMF_BLOCK_LEN, type DtmfEdit, parseDtmfSetting, applyDtmfSetting, type DtmfSettingEdit, parseVfoScan, applyVfoScan, VFOSCAN_TYPE, VFOSCAN_BLOCK_LEN, type VfoScanEdit, type ScanEdit, type DmrBasicEdit, type AlarmEdit, type QuickTextEdit, type FmEdit, type OneTouchEdit, BLOB_SIZE, SETTINGDATA_TYPE, CHDATA_TYPE, CHDATA_FULL_LEN, ENCRYPT_TYPE, ENC_BLOCK_LEN, RADIOID_TYPE, RADIOID_BLOCK_LEN, ZONE_TYPE, ZONE_BLOCK_LEN, CONTACT_TYPE, CONTACT_BLOCK_LEN, RXGROUP_TYPE, RXGROUP_BLOCK_LEN, OFF, type SettingsEdit, type ChannelEdit, type EncKey, type RadioIdEdit, type ZoneEdit, type ContactEdit, type RxGroupEdit } from '../codeplug/hd2.js';
 
@@ -1858,8 +1859,11 @@ ipcMain.handle('radio:writeAddrBook', async (_e, contacts: AddrBookEntry[], pwd?
   try {
     if (!port || !port.isOpen) return { ok: false, error: 'not connected' };
     if (!Array.isArray(contacts)) return { ok: false, error: 'no contacts' };
-    if (contacts.length > 100000) return { ok: false, error: 'too many contacts (max 100000)' };
-    await writeAddrBook(port, contacts, (phase, done, total) => win?.webContents.send('read:progress', { phase, done, total }), pwd);
+    if (contacts.length > ADDRBOOK_MAX) return { ok: false, error: `too many contacts (max ${ADDRBOOK_MAX.toLocaleString()})` };
+    const { powerSaveBlocker } = await import('electron');
+    const awake = powerSaveBlocker.start('prevent-app-suspension');   // the full DMR ID list takes well over half an hour
+    try { await writeAddrBook(port, contacts, (phase, done, total) => win?.webContents.send('read:progress', { phase, done, total }), pwd); }
+    finally { powerSaveBlocker.stop(awake); }
     return { ok: true, written: contacts.length };
   } catch (e: any) { return { ok: false, error: String(e?.message ?? e) }; }
 });
