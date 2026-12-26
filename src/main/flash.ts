@@ -66,9 +66,28 @@ export function parseExecuteOption(menu: string): string | null {
 /** Collector that lets us await specific reply bytes. */
 class RxBuf {
   private data: number[] = [];
-  push(d: Buffer) { for (const b of d) this.data.push(b); }
+  private last = Date.now();
+  push(d: Buffer) { for (const b of d) this.data.push(b); this.last = Date.now(); }
   clear() { this.data.length = 0; }
   text() { return Buffer.from(this.data).toString('latin1'); }
+  /** Wait until nothing has arrived for `quietMs`. The bootloader reprints its menu for every byte it doesn't know, so
+   *  "Update" leaves several menus still on their way. Returns false if it never goes quiet. */
+  async settle(quietMs: number, maxMs: number): Promise<boolean> {
+    const end = Date.now() + maxMs;
+    while (Date.now() < end) { if (Date.now() - this.last >= quietMs) return true; await sleep(15); }
+    return false;
+  }
+  /** The YMODEM "send the file" request is a 'C' that ends the input (followed by silence, or by another 'C').
+   *  A 'C' inside menu text ("MCU CHIP") is neither. */
+  async waitForRequest(timeoutMs: number): Promise<boolean> {
+    const end = Date.now() + timeoutMs;
+    while (Date.now() < end) {
+      const n = this.data.length;
+      if (this.data[n - 1] === C && (this.data[n - 2] === C || Date.now() - this.last >= 120)) { this.clear(); return true; }
+      await sleep(15);
+    }
+    return false;
+  }
   async waitFor(targets: number[], timeoutMs: number): Promise<number | null> {
     const end = Date.now() + timeoutMs;
     while (Date.now() < end) {
@@ -106,7 +125,8 @@ export async function flashFirmware(port: SerialPort, firmware: Buffer, progress
     const UPDATE = Buffer.from('557064617465', 'hex'); // "Update"
     progress('Waking bootloader', 0, 1);
     for (let i = 0; i < 200; i++) { port.write(UPDATE); await sleep(10); if (rx.text().length > 60) break; }
-    await sleep(400);
+    await sleep(200);
+    if (!await rx.settle(400, 8000)) return { ok: false, log, error: 'The bootloader kept sending text and never went quiet. Nothing was written. Turn the radio off, enter DFU again and retry.' };
     const menu = rx.text();
     log.push('menu: ' + menu.replace(/[^\x20-\x7e]/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, 300));
     if (!/menu|flash|download|\b1\b.*\b2\b|IAP/i.test(menu)) {
@@ -116,6 +136,7 @@ export async function flashFirmware(port: SerialPort, firmware: Buffer, progress
     // 2) Pick the download + execute options (from the live menu, or an override).
     const opt = forceOption ?? parseDownloadOption(menu);
     const execOpt = parseExecuteOption(menu); // "4" on the HD2 IAP — sent after the transfer to boot the new firmware
+    if (!forceOption && !/IAP/i.test(menu)) return { ok: false, log, error: 'This is not the HD2 bootloader menu. Nothing was written.' };
     if (!opt) return { ok: false, log, error: 'Could not identify the download option in the menu. Paste the menu to Claude.' };
     log.push('download option = ' + opt + (execOpt ? `, execute option = ${execOpt}` : ''));
     rx.clear();
@@ -123,8 +144,7 @@ export async function flashFirmware(port: SerialPort, firmware: Buffer, progress
 
     // 3) Wait for the receiver to request a CRC transfer ('C').
     progress('Starting transfer', 0, 1);
-    const c1 = await rx.waitFor([C], 6000);
-    if (c1 === null) {
+    if (!await rx.waitForRequest(10000)) {
       // Surface whatever the bootloader actually said (e.g. an "Invalid Number" or a "1 or 2" sub-prompt)
       // so we can adapt, rather than guessing. Nothing has been written at this point.
       const reply = rx.text().replace(/[^\x20-\x7e]/g, ' ').replace(/ {2,}/g, ' ').trim().slice(-200);
