@@ -14,7 +14,8 @@ A build for the wrong version can brick the radio.
   1. Check your radio's firmware version:
      Radio Information -> Firmware Version.   It MUST read  V3.1.9
      or  V3.2.1.  If it reads anything else, STOP.
-     V3.1.9 is proven on hardware. V3.2.1 has not been tested on a radio yet.
+     V3.1.9 is proven on hardware. V3.2.1 has been flashed to one radio and is
+     working.
 
   2. Get Ailunce's official stock firmware .bin for that same version. KEEP IT - it is your recovery image.
      Do not rely on anyone else's file.
@@ -55,8 +56,10 @@ A build for the wrong version can brick the radio.
   STEP 4.  WRITE it to the radio, then turn the radio off. Zones will show
            the wrong channels until the new firmware is on.
 
-  STEP 5.  START THE BOOTLOADER. With the radio off, hold PTT + PF1 and turn
-           it on. The screen stays dark - that is correct. Pick the port.
+  STEP 5.  START THE BOOTLOADER. With the radio off, hold PTT and the first
+           small button directly below it (PF1), and turn it on. The screen
+           stays dark and the top light comes on - that is correct. Pick the
+           port. "Probe DFU" should show the bootloader menu.
 
   STEP 6.  Click "Flash to radio". Wait for it to finish and let it start.
 
@@ -71,7 +74,8 @@ A build for the wrong version can brick the radio.
   The bootloader can always be re-entered, so a bad flash is recoverable:
 
     1. Power the radio OFF.
-    2. Hold PTT + PF1, then power ON (dark screen = DFU mode).
+    2. Hold PTT and the first small button below it (PF1), then power ON
+       (dark screen = DFU mode).
     3. Reflash your STOCK .bin. The radio comes back.
 
   A clean power-cycle after any flash is what the programming handshake needs
@@ -108,5 +112,5 @@ A build for the wrong version can brick the radio.
   Independent community project. Not affiliated with or endorsed by
   Retevis / Ailunce.
 
-  Full project + source: https://github.com/massieffect/ailunce-hd2-cps
+  Full project + source: https://github.com/KE0TSE/ailunce-hd2-cps
 ===============================================================================

@@ -27,7 +27,7 @@ If your stock version isn't covered yet, MassiOS has to be re-derived for it —
 ### Recovery if a flash goes wrong
 The HD2 bootloader can always be re-entered, so a bad flash is recoverable:
 1. Power the radio **off**.
-2. Hold **PTT + PF1** together, then power **on** (screen stays dark = DFU/bootloader mode).
+2. Hold **PTT** and the **first small button directly below it** (PF1), then power **on** (screen stays dark, top light on = DFU/bootloader mode).
 3. Reflash your **stock** `.bin` (or a correct MassiOS build). The radio comes back.
 
 Keep your stock recovery `.bin` on hand every single time you flash.
@@ -52,7 +52,7 @@ build, so it is always obvious (a) that the radio is modified and (b) which stoc
 | MassiOS | Base stock | Adds | Status |
 |---|---|---|---|
 | M0.x | HD2 V3.1.9 | Custom boot image, startup-chime off | Pre-release (cosmetic only) |
-| **M1.x** | HD2 V3.2.1 | 32 channels per zone, same patch as V3.1.9 | **Not yet tested on a radio.** Checked against the V3.2.1 code instruction by instruction |
+| **M1.x** | HD2 V3.2.1 | 32 channels per zone, same patch as V3.1.9 | **Flashed to one HD2 V3 (KE0TSE's) and working** (Dec 25, 2026) |
 | **M1.0** | HD2 V3.1.9 | **32 channels per zone** (was 16); max zones 64 → 38 | **✅ Hardware-tested — displays, selects & transmits all 32** |
 
 > **M1.0 note:** raising the per-zone channel limit also lowers the max number of zones from 64 to 38 (the
@@ -90,7 +90,8 @@ CPS (see below). If its zones hold more than 16 channels, the app asks before sw
 
 **4. Write it to the radio, then turn the radio off.** Until the new firmware is on, zones will show the wrong channels.
 
-**5. Start the bootloader.** With the radio off, hold **PTT + PF1** and turn it on. The screen stays dark.
+**5. Start the bootloader.** With the radio off, hold **PTT** and the **first small button directly below it** (PF1), and turn it on. The screen stays dark and the top light
+comes on. **Probe DFU** should show the radio's bootloader menu; if it doesn't, turn the radio off and try again before flashing.
 
 **6. Flash to radio.** Wait for it to finish and let the radio start.
 

@@ -89,7 +89,7 @@ Flashing firmware is the only risky operation, and it's recoverable:
 2. Hold **PTT + PF1** together, then power **on** (screen stays dark = DFU/bootloader mode).
 3. Reflash your **stock `.bin`** (or a correct MassiOS build).
 
-**Keep your own stock `.bin` on hand every time you flash.** MassiOS supports stock **V3.1.9** and **V3.2.1** (V3.2.1 not yet tested on a radio) —
+**Keep your own stock `.bin` on hand every time you flash.** MassiOS supports stock **V3.1.9** and **V3.2.1** (V3.2.1 flashed to one radio so far) —
 see [MASSIOS.md](MASSIOS.md) before flashing anything.
 
 ---

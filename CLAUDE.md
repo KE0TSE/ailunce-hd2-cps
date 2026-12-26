@@ -347,7 +347,7 @@ inside a zip (2026-12-23) — raw reads ship as `.bin` (same bytes); no nested z
 - `patch.ts` now has a `PROFILES` entry per stock version (V3.1.9, V3.2.1), picked by image length and checked against known bytes. V3.2.1
   zone code = V3.1.9 + 0x50; knob calls 0x5b6fa / 0x5bcb2; free flash 0xD818C; context literal VA 0x030e3d5c (value 0x36730); boot image
   0xa2dc6. All zone functions were compared by disassembly: only branch targets and addresses differ. V3.1.9 output is byte-identical to
-  the original patcher. **V3.2.1 has NOT been flashed to a radio yet.** Don't call it hardware-proven until it has.
+  the original patcher. **V3.2.1 was flashed to KE0TSE's radio 2026-12-25 and is working** (one radio; all 32 names on both VFOs not separately confirmed).
 - To add a version: disassemble with csky-elf binutils (`as -mcpu=ck803s` around an `.incbin`, then `objdump -d`; a raw `-b binary` dump does
   not decode the 32-bit instructions), image base VA 0x0300D000.
 - `hd2_retevis.ts` lays a Retevis CPS `.json` over the loaded image. Checked byte for byte against the CPS's ByteField layout on 1,258 channels.
