@@ -2,7 +2,7 @@
 // Run:  npm run verify
 import { PROFILES as FW_PROFILES, zone32Edits, applyZone32, patchFirmware, hasZone32, firmwareProfile, baseVersionMatches } from '../firmware/patch.js';
 import { importRetevisCodeplug, isRetevisCodeplug, retevisMaxZone } from '../codeplug/hd2_retevis.js';
-import { parseZones, detectZoneFormat, setZoneFormat, getZoneFormat } from '../codeplug/hd2.js';
+import { applySettings as applyV3Settings, parseSettings as parseV3Settings, parseZones, detectZoneFormat, setZoneFormat, getZoneFormat } from '../codeplug/hd2.js';
 import { parseCtbCodeplug } from '../codeplug/ctb.js';
 import { buildClone as cloneBuild, encodeRadioIdBcd as cloneEncId, encodeRadioName as cloneEncName, diffItems as cloneDiff } from '../codeplug/mototrbo_clone.js';
 import { planKeyWrites as pkPlan, keyHidden as pkHidden, fillKeySlots as pkFill } from '../codeplug/mototrbo_privacy.js';
@@ -2653,7 +2653,13 @@ console.log('\nMOTOTRBO channel codec round-trip:');
   check('Retevis import: 32-channel zone + slot-addressed channels, VFO row skipped', chans.length === 33 && chans[32].num === 41 && z[0].channels.length === 32 && z[0].channels[31] === 32 && z[1].channels[0] === 41 && detectZoneFormat(im));
   // TX contact None = TxContactType 255: "none" bit 20 plus the low bit of 255 in the 1-bit type field (bit 19).
   check('Retevis import: DMR record bytes = the OEM layout', im.subarray(C + 40 * 64 + 14, C + 40 * 64 + 43).toString('hex') === '1009' + 'a069bb08'.repeat(2) + '4375' + '00' + 'c013' + '0a' + '00' + '02' + '07' + '00' + '20' + '0000' + '31' + '00' + '180000' + '01');
-  check('Retevis import: settings, encryption and VFO blocks untouched', im.subarray(92, 240).equals(blank.subarray(92, 240)) && im.subarray(625620, 634590).equals(blank.subarray(625620, 634590)) && im.subarray(201444, 201644).equals(blank.subarray(201444, 201644)));
+  check('Retevis import: settings (except the Band A/B position), encryption and VFO blocks untouched', (() => { const S = [36, 37, 38, 39, 74, 75, 76, 77]; for (let i = 0; i < 148; i++) if (!S.includes(i) && im[92 + i] !== blank[92 + i]) return false; return true; })() && im.subarray(625620, 634590).equals(blank.subarray(625620, 634590)) && im.subarray(201444, 201644).equals(blank.subarray(201444, 201644)));
+  // Band A on zone 40 / channel 347 (not in the new lists) → first zone; Band B on zone 2 "TWO" / CH41 → followed by name.
+  { const old = importRetevisCodeplug(blank, file([0, 1], [dmr]), true); setZoneFormat(true);
+    applyV3Settings(old, { aZone: 39, aCh: 346, bZone: 1, bCh: 40 });
+    const f: any = file(all, [dmr]); f.HD2_ZoneData.unshift({ AreaSheetName: 'NEW', AreaChannelList: [3] });
+    const s = parseV3Settings(importRetevisCodeplug(old, f, true));
+    check('Retevis import: Band A/B zone + channel follow by name, else the first zone', s.aZone === 0 && s.aCh === 3 && s.bZone === 2 && s.bCh === 40); }
   const fails16 = (f: any) => { setZoneFormat(false); try { importRetevisCodeplug(blank, f, false); return false; } catch { return getZoneFormat().rec === 48; } };
   check('Retevis import: refuses >16 channels on the stock layout and zones pointing at empty channels', fails16(file(all, [dmr])) && fails16(file([0])));
   check('Retevis import: recognizes the file and its fullest zone', isRetevisCodeplug(file(all)) && !isRetevisCodeplug({ _rawBase64: '' }) && retevisMaxZone(file(all)) === 32);

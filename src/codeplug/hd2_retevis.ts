@@ -1,7 +1,8 @@
 // Import an HD2 V3 codeplug saved by the Retevis CPS (its own .json: HD2_ChannelData, HD2_ZoneData, …).
 //
 // Only the parts that make up the "contents" of a codeplug are taken: channels, zones, contacts, radio IDs, RX groups, scan
-// lists and one-touch calls (the last two point at channels/contacts by number, so they must come along). Everything else —
+// lists and one-touch calls (the last two point at channels/contacts by number, so they must come along). The zone and channel
+// each band was last on are moved to match. Everything else —
 // settings, encryption, alarms, the VFOs — stays exactly as it is in the image the import is laid over, normally a fresh Read.
 //
 // Field positions = the ByteField attributes on HD2_Channel in RetevisCps.Model.dll (CPS 1.5.0). Conversions = the CPS's own
@@ -9,7 +10,7 @@
 // recomputed from it), power level = ChannelPower, tone type/value come from the *ValueIndex strings.
 import {
   BLOB_SIZE, getZoneFormat, setZoneFormat, writeChannelData, writeZoneData, writeContactData, writeRadioIdData,
-  writeRxGroupData, writeScanData, writeOneTouchData, applyDmrBasic, type ChannelEdit, type Tone,
+  writeRxGroupData, writeScanData, writeOneTouchData, applyDmrBasic, parseSettings, parseZones, parseChannels, applySettings, type ChannelEdit, type Tone,
 } from './hd2.js';
 
 type Row = Record<string, any>;
@@ -119,6 +120,20 @@ export function importRetevisCodeplug(base: Buffer, o: RetevisCodeplug, massi32:
     if (Array.isArray(o.HD2_OneTouchCallData)) writeOneTouchData(out, o.HD2_OneTouchCallData.map((t: Row) => ({
       enabled: num(t.SystemOneCallFlag, 255) !== 255, callType: num(t.CallType), quickText: num(t.QuickText, 255), contact: num(t.CallContact, 0xffffff), contactType: num(t.ContactType, 255),
       raw: Buffer.alloc(8, 0xff).toString('base64') })));
+    // Band A/B remember a zone and a channel by number. Those numbers mean something else now, or nothing (the 32-channel
+    // firmware rejects zone 39 and up), so follow them by name, else fall back to the first zone and its first channel.
+    if (zones.length) {
+      const s = parseSettings(base), names = new Map(parseChannels(base).map((c) => [c.num - 1, c.name]));
+      const oldZones = (() => { setZoneFormat(was); try { return parseZones(base).map((z) => z.name); } finally { setZoneFormat(massi32); } })();
+      const place = (zone: number, ch: number) => {
+        const byName = chans.find((c) => c.name === names.get(ch))?.num;
+        if (zone === 0x0fff) return { zone, ch: (byName ?? chans[0].num) - 1 };      // "All Channel"
+        const z = Math.max(0, zones.findIndex((x: { name: string }) => x.name === oldZones[zone])), list = zones[z].channels;
+        return { zone: z, ch: (byName && list.includes(byName) ? byName : list[0] ?? chans[0].num) - 1 };
+      };
+      const a = place(s.aZone, s.aCh), b = place(s.bZone, s.bCh);
+      applySettings(out, { aZone: a.zone, aCh: a.ch, bZone: b.zone, bCh: b.ch });
+    }
     const id = num(o.HD2_DMRSettingData?.RadioID);
     if (id) applyDmrBasic(out, { defaultRadioId: id });
   } catch (e) { setZoneFormat(was); throw e; }

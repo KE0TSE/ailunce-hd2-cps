@@ -10384,6 +10384,7 @@ $('open').onclick = async () => {
   if ((r as any).retevis) {   // Retevis CPS file laid over the loaded codeplug: only these sections changed
     populate(r); ($('save') as HTMLButtonElement).disabled = false; codeplugLoaded = true;
     channelsDirty = zonesDirty = contactsDirty = radioIdsDirty = rxGroupsDirty = scansDirty = oneTouchDirty = dmrBasicDirty = true;
+    settingsDirty = true;   // Band A/B zone + channel moved to match the new lists
     setStatus('ok', `loaded ${channels.length} channels, ${zones.length} zones and ${contacts.length} contacts from the Retevis file. Your settings are kept. Click Write to send it to the radio`);
     return;
   }
