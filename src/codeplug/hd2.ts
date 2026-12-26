@@ -820,7 +820,9 @@ export function parseContacts(blob: Buffer): Contact[] {
 export function writeContactData(blob: Buffer, contacts: ContactEdit[]): void {
   writeListBlock(blob, OFF.favoriteContact, CT_MAX, CT_REC, contacts, (o, c: ContactEdit) => {
     const nb = Buffer.alloc(16, 0); Buffer.from((c.alias || '').slice(0, 16), 'latin1').copy(nb); nb.copy(blob, o);
-    blob[o + 16] = (blob[o + 16] & 0xf0) | (c.callType & 0x0f); // preserve high bits
+    // bit 4 = "empty slot": with it set the radio skips the contact (blank Contacts menu, "Tx Error NONE"). A new record
+    // starts as 0xff, so it must be cleared; clearing it on every write also repairs codeplugs saved by 1.1.0 and older
+    blob[o + 16] = (blob[o + 16] & 0xe0) | (c.callType & 0x0f);
     const id = (c.dmrId >>> 0) & 0xffffff;
     blob[o + 17] = id & 0xff; blob[o + 18] = (id >> 8) & 0xff; blob[o + 19] = (id >> 16) & 0xff;
     const ws = (off: number, v?: string) => { if (v === undefined) return; const b = Buffer.alloc(16, 0); Buffer.from(v.slice(0, 16), 'latin1').copy(b); b.copy(blob, off); };

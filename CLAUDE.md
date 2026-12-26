@@ -476,3 +476,6 @@ capture of the OEM frmLOGO. Full writeup: `docs/POWERON_LOGO.md`, memory `refere
 
 ## Reference
 - Persistent project notes (offsets, field maps, protocol details, audit results): Claude memory `project_ailunce_hd2_cps.md` and the other `*ailunce_hd2*` memories.
+- **HD2 V3 contact byte 16, bit 4 = "empty slot"** (KE0TSE, 2026-12-26, V3.2.1 `FUN_030399cc`): set, the radio treats the contact as
+  blank (Contacts menu empty, "Tx Error NONE" on every channel using it) though a read returns it intact. New records start as 0xff, so
+  1.1.0 and older wrote 0xF0|type for every added or imported contact. Working contacts are 0x0T or 0xET. Round-trip tests can't see this.

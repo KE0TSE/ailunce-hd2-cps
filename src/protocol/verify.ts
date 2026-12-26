@@ -1,3 +1,4 @@
+import { BLOB_SIZE } from '../codeplug/layout.js';
 // Protocol self-test — prints the HD2 handshake frame and checks invariants.
 // Run:  npm run verify
 import { parseRepeaterBook, repeaterNames } from '../codeplug/repeaterbook.js';
@@ -5,6 +6,7 @@ import { addrBookFromCsv } from '../codeplug/addrbook_csv.js';
 import { PROFILES as FW_PROFILES, zone32Edits, applyZone32, patchFirmware, hasZone32, firmwareProfile, baseVersionMatches } from '../firmware/patch.js';
 import { importRetevisCodeplug, isRetevisCodeplug, retevisMaxZone } from '../codeplug/hd2_retevis.js';
 import { applySettings as applyV3Settings, parseSettings as parseV3Settings, parseZones, detectZoneFormat, setZoneFormat, getZoneFormat } from '../codeplug/hd2.js';
+import { writeContactData } from '../codeplug/hd2.js';
 import { parseCtbCodeplug } from '../codeplug/ctb.js';
 import { buildClone as cloneBuild, encodeRadioIdBcd as cloneEncId, encodeRadioName as cloneEncName, diffItems as cloneDiff } from '../codeplug/mototrbo_clone.js';
 import { planKeyWrites as pkPlan, keyHidden as pkHidden, fillKeySlots as pkFill } from '../codeplug/mototrbo_privacy.js';
@@ -2688,6 +2690,15 @@ console.log('\nMOTOTRBO channel codec round-trip:');
   check('RepeaterBook: two listed tones → likely uplink, receive open, flagged', T(L[2].txTone) === '131.8' && T(L[2].rxTone) === 'off' && !!L[2].check && T(L[3].txTone) === '123' && !!L[3].check);
   check('RepeaterBook: digital flagged, D-STAR and 900 MHz refused', L[4].kind === 'dmr' && !!L[4].check && !L[4].skip && !!L[5].skip && !!L[6].skip);
   const N = repeaterNames(L, ['N0CALL UHF']); check('RepeaterBook: names unique, 12 characters at most, not already used', new Set(N).size === N.length && N.every((n) => n.length <= 12) && !N.includes('N0CALL UHF'));
+}
+
+// ── HD2 V3 contacts: the radio skips a contact whose call-type byte has bit 4 set (blank menu, "Tx Error NONE") ──
+{
+  const blob = Buffer.alloc(BLOB_SIZE, 0xff), rec = (i: number) => 206116 + 2 + 5000 * 2 + i * 68 + 16;
+  const old = Buffer.alloc(68, 0); old[16] = 0xf1;
+  writeContactData(blob, [{ alias: 'NEW', callType: 1, dmrId: 9990 }, { alias: 'OLD', callType: 0, dmrId: 91, raw: old.toString('base64') }] as any);
+  check('HD2 V3: new contacts are not marked empty', blob[rec(0)] === 0xe1);
+  check('HD2 V3: contacts saved marked empty are repaired', blob[rec(1)] === 0xe0);
 }
 
 console.log(fails === 0 ? '\nALL PASS' : `\n${fails} FAILED`);
