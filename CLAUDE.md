@@ -343,6 +343,16 @@ inside a zip (2026-12-23) — raw reads ship as `.bin` (same bytes); no nested z
 - **MassiOS M1.4 = MULTI-ZONE display fix: HARDWARE PROVEN, shipped in v1.0.2 (2026-11-29).** The M1.0 injection read the zone from `ctx+0x10e` = **per-VFO SLOT 0 (band 0)**, so on any other VFO every zone showed band-0's channels, and >16-ch zones showed channel 0 ("murs1-1") past slot 16. The per-VFO zone table is `ctx + 0x14*band + 0x10e` (driver reads it at VA 0x030685f8; proven by the firmware's own debug logger + instruction-level RE). Fix (all in `applyZone32()`): two 22-byte **trampolines** at 0xD7B70/0xD7B86 — one per redirected knob driver — load the FOCUSED band's zone index (band is live in **r8** at the Setting driver 0x5bc0a / **r4** at the Sw driver 0x5b652) and br into the base injection, whose single zone-read line became `mov r2,r1`. One path, all 32 slots, both VFOs. Verified on HW: FRS/GMRS (22ch) show real names for ch 17-22 on both bands; zero "wrong zone"/ch-0 in the logger capture. Disassembler used: hand-written CSKY-V2 decoder (`scratchpad/ckdis.py`), encodings from LLVM CSKYInstrFormats; radare2/capstone here LACK CSKY. Redirect targets changed (Sw→0xD7B86, Setting→0xD7B70); base-injection idx 28-31 now `87 6c 03 6c`.
 - **Distributing MassiOS: ship the PATCHER, never the patched/stock .bin** (Retevis firmware is copyright — .gitignore excludes *.bin). The Massi CPS Firmware screen IS the distribution vehicle: a user loads THEIR OWN stock V3.1.9 dump, ticks zone32/chime/boot-image, and the app patches + flashes it. `firmwareRecognized()` refuses any non-V3.1.9 base (brick safety); users keep their own recovery .bin. `patch.ts` (our offsets + our injected code) and `MASSIOS.md` (base-lock + recovery rules) are publishable; the firmware binary is not.
 
+## Fork notes: stock V3.2.1 + Retevis import (KE0TSE, 2026-12-25)
+- `patch.ts` now has a `PROFILES` entry per stock version (V3.1.9, V3.2.1), picked by image length and checked against known bytes. V3.2.1
+  zone code = V3.1.9 + 0x50; knob calls 0x5b6fa / 0x5bcb2; free flash 0xD818C; context literal VA 0x030e3d5c (value 0x36730); boot image
+  0xa2dc6. All zone functions were compared by disassembly: only branch targets and addresses differ. V3.1.9 output is byte-identical to
+  the original patcher. **V3.2.1 has NOT been flashed to a radio yet.** Don't call it hardware-proven until it has.
+- To add a version: disassemble with csky-elf binutils (`as -mcpu=ck803s` around an `.incbin`, then `objdump -d`; a raw `-b binary` dump does
+  not decode the 32-bit instructions), image base VA 0x0300D000.
+- `hd2_retevis.ts` lays a Retevis CPS `.json` over the loaded image. Checked byte for byte against the CPS's ByteField layout on 1,258 channels.
+- Zones first, then firmware: with 48-byte zone records on the radio the 32-channel firmware can boot-loop.
+
 ## Codeplug `.json` is self-contained (2026-11-28)
 Save embeds the exact bytes as `_rawBase64` + `_zoneFormat` INSIDE the `.json` (no `.bin` sibling). Open reads them straight from the `.json` — a lone `.json` opens with zero loss (legacy pre-embed `.json` falls back to a `.bin` sibling). `codeplug:open`/`codeplug:save` in `main.ts`. Always "Open the `.json`", never a `.bin`.
 

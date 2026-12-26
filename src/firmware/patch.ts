@@ -1,11 +1,40 @@
 // HD2 firmware patcher — boot image + power-on tone.
 // Patch points VERIFIED by diffing RECOVERY_stock_original.bin vs the *_SINEoff.bin builds.
 
-export const FW_SIZE = 908048;
+// One entry per stock firmware we have verified offsets for. The two images differ in length, so the length picks the
+// profile; firmwareRecognized() then checks known bytes before anything is patched.
+//
+// V3.2.1 (2026-12-25): every zone function, the boot reader and both knob drivers were compared with V3.1.9 instruction by
+// instruction. They are the same code; only branch targets and data addresses moved. So the zone sites are the V3.1.9
+// offsets + `shift`, and the injected code needs three new addresses: where it sits, the channel-context literal it
+// loads (`ctxLit`), and its call to the zone-record reader.
+export interface FirmwareProfile {
+  version: string;      // stock version the offsets belong to
+  size: number;         // exact image length
+  bootImgOff: number;   // boot logo
+  shift: number;        // added to every V3.1.9 offset below 0x35000 (zone code, boot reader, tone engines)
+  injOff: number;       // free flash (all zero in stock), right after the RAM-code image
+  ctxLit: number;       // VA of the literal holding the channel-context address (0x36718 in V3.1.9, 0x36730 in V3.2.1)
+  swCall: number;       // file offset of the knob "Sw" driver's call to the slot resolver (band in r4)
+  setCall: number;      // same for the "Setting" driver (band in r8)
+}
+export const PROFILES: FirmwareProfile[] = [
+  { version: 'V3.1.9', size: 908048, bootImgOff: 0xa275e, shift: 0, injOff: 0xd7b10, ctxLit: 0x030e36f4, swCall: 0x5b652, setCall: 0x5bc0a },
+  { version: 'V3.2.1', size: 909708, bootImgOff: 0xa2dc6, shift: 0x50, injOff: 0xd818c, ctxLit: 0x030e3d5c, swCall: 0x5b6fa, setCall: 0x5bcb2 },
+];
+/** Load address of the app image: VA = file offset + FW_BASE. */
+const FW_BASE = 0x0300d000;
+const profileBySize = (fw: Buffer) => PROFILES.find((p) => p.size === fw.length);
 
-// Boot logo: 160×128 RGB565 at 0xa275e (40960 bytes).
+/** C-SKY `bsr32`: call from file offset `at` to file offset `target`. */
+function bsr32(at: number, target: number): number[] {
+  const d = ((target - at) / 2) & 0x3ffffff;
+  const hi = 0xe000 | (d >>> 16), lo = d & 0xffff;
+  return [hi & 0xff, hi >> 8, lo & 0xff, lo >> 8];
+}
+
+// Boot logo: 160×128 RGB565 (40960 bytes); the offset is per firmware version (PROFILES.bootImgOff).
 export const IMG_W = 160, IMG_H = 128;
-export const BOOT_IMG_OFF = 0xa275e;
 export const BOOT_IMG_LEN = IMG_W * IMG_H * 2; // 40960
 
 // The HD2 has TWO independent sine engines (each muteable at its entry: ON=C8 14, OFF=3C 78):
@@ -14,57 +43,72 @@ export const BOOT_IMG_LEN = IMG_W * IMG_H * 2; // 40960
 // The startup chime is NOT codeplug-controllable — it's firmware-only. Muting ONLY 0x7f58
 // silences the chime while every beep keeps working (= MassiOS v2). So the "startup chime"
 // control touches 0x7f58 alone and never the beep engine.
-const CHIME_OFF = 0x7f58;
+// (V3.1.9 offsets; add the profile's shift.)
+const CHIME_OFF = 0x7f58, BEEP_OFF = 0x8224;
 const TONE_ON = [0xc8, 0x14];
 const TONE_OFF = [0x3c, 0x78];
 
 export function isValidFirmware(buf: Buffer): boolean {
-  return buf.length === FW_SIZE;
+  return !!profileBySize(buf);
 }
 
-// MassiOS baseline: all firmware offsets here are verified ONLY against Ailunce HD2 V3 stock V3.1.9
-// ("HD2 pluse", 908048 bytes). Patching any other stock version at these offsets can brick the radio —
-// see MASSIOS.md. The radio's reported Firmware Version MUST equal this before flashing a MassiOS build.
-export const STOCK_BASE = 'V3.1.9';
+/** Stock versions the patches support, for messages ("V3.1.9 or V3.2.1"). */
+export const SUPPORTED_BASES = PROFILES.map((p) => p.version).join(' or ');
 
-// Fingerprint the stock image: the tone sites hold a known ON (c8 14) or OFF (3c 78 = already chime-patched)
-// value in V3.1.9 stock; offsets 0x7f58/0x8224 from the beep RE. If they don't, this isn't a firmware image
-// we have verified offsets for — refuse to patch rather than corrupt/brick it (the stock bootloader does NOT
-// version-check, so this guard is the only thing stopping a wrong-version patch).
+const at = (fw: Buffer, off: number, bytes: number[]) => bytes.every((v, i) => fw[off + i] === v);
+
+/** The profile for a firmware image, or null if it is not an image we have verified offsets for. The stock bootloader does
+ *  NOT version-check, so this guard is what stops a wrong-version patch. Besides the length, both tone engines must hold
+ *  their known ON/OFF bytes and both knob drivers must call the resolver exactly where this version does (or already be
+ *  redirected by us): those four-byte calls encode the distance to the resolver, so another build won't match. */
+export function firmwareProfile(fw: Buffer): FirmwareProfile | null {
+  const p = profileBySize(fw);
+  if (!p) return null;
+  const tone = (o: number) => at(fw, o, TONE_ON) || at(fw, o, TONE_OFF);
+  if (!tone(CHIME_OFF + p.shift) || !tone(BEEP_OFF + p.shift)) return null;
+  for (const r of redirects(p)) if (!at(fw, r.off, r.from) && !at(fw, r.off, r.to)) return null;
+  return p;
+}
 export function firmwareRecognized(fw: Buffer): boolean {
-  const ok = (o: number) => (fw[o] === 0xc8 && fw[o + 1] === 0x14) || (fw[o] === 0x3c && fw[o + 1] === 0x78);
-  return isValidFirmware(fw) && ok(0x7f58) && ok(0x8224);
+  return !!firmwareProfile(fw);
 }
 
-/** Does a radio's reported firmware version match the stock base these patches are built for? */
-export function baseVersionMatches(reported: string | undefined): boolean {
+function mustProfile(fw: Buffer): FirmwareProfile {
+  const p = firmwareProfile(fw);
+  if (!p) throw new Error(`this is not a recognized Ailunce HD2 V3 stock ${SUPPORTED_BASES} image (the bytes at the known offsets do not match). Refusing to patch: flashing a wrong-version image can brick the radio. Use the stock ${SUPPORTED_BASES} firmware file.`);
+  return p;
+}
+
+/** Does a radio's reported firmware version match the stock version a patched image was built from? */
+export function baseVersionMatches(reported: string | undefined, base: string): boolean {
   if (!reported) return false;
-  const norm = (s: string) => (s.match(/\d+\.\d+\.\d+/)?.[0] ?? '');
-  return norm(reported) !== '' && norm(reported) === norm(STOCK_BASE);
+  const norm = (v: string) => (v.match(/\d+\.\d+\.\d+/)?.[0] ?? '');
+  return norm(reported) !== '' && norm(reported) === norm(base);
 }
 
 /** Overlay a 40960-byte RGB565 boot image into a firmware buffer (in place). */
 export function applyBootImage(fw: Buffer, rgb565: Buffer): void {
   if (rgb565.length !== BOOT_IMG_LEN) throw new Error(`boot image must be ${BOOT_IMG_LEN} bytes (160×128 RGB565), got ${rgb565.length}`);
-  rgb565.copy(fw, BOOT_IMG_OFF);
+  rgb565.copy(fw, mustProfile(fw).bootImgOff);
 }
 
 export function getBootImage(fw: Buffer): Buffer {
-  return Buffer.from(fw.subarray(BOOT_IMG_OFF, BOOT_IMG_OFF + BOOT_IMG_LEN));
+  const o = mustProfile(fw).bootImgOff;
+  return Buffer.from(fw.subarray(o, o + BOOT_IMG_LEN));
 }
 
-/** Startup chime on/off. Patches ONLY the chime engine (0x7f58); beeps (0x8224) are untouched. */
+/** Startup chime on/off. Patches ONLY the chime engine; the beep engine is untouched. */
 export function applyPowerOnTone(fw: Buffer, on: boolean): void {
-  const v = on ? TONE_ON : TONE_OFF;
-  fw[CHIME_OFF] = v[0]; fw[CHIME_OFF + 1] = v[1];
+  const o = CHIME_OFF + mustProfile(fw).shift, v = on ? TONE_ON : TONE_OFF;
+  fw[o] = v[0]; fw[o + 1] = v[1];
 }
 
 export function getPowerOnTone(fw: Buffer): boolean {
-  // "on" if the first site matches the stock C8 14 pattern
-  return fw[0x7f58] === 0xc8 && fw[0x7f59] === 0x14;
+  return at(fw, CHIME_OFF + mustProfile(fw).shift, TONE_ON);
 }
 
-// --- MassiOS M1.0: 32 channels per zone (stock is 16). V3.1.9 ONLY — see MASSIOS.md. ---
+// --- MassiOS M1.0: 32 channels per zone (stock is 16) — see MASSIOS.md. ---
+// All offsets in this section are V3.1.9's; other versions add their profile's `shift`.
 // Firmware stores zones in a fixed 3072-byte ERP region (base 0x20F0, records @0x2172) with a
 // 48-byte (0x30) record = name(14)+count(2)+16×u16 channels. These patches grow the record to
 // 80 bytes (0x50) = 32 channels, and lower the zone-count cap 64→38 so 80-byte records still fit
@@ -143,7 +187,7 @@ export const ZONE32_CHANNELS = MASSIOS_CHANNELS, ZONE32_MAXZONES = 38, ZONE32_ST
 // reads the FULL 80-byte zone record from storage via FUN_0303519c (zoneIdx = *(u16)(ctx+0x10e), ctx=*(0x30E36F4)),
 // count-clamps, and returns record[0x10+2*inx] for all 32 slots — then redirects the DISPLAY callers of
 // FUN_03031e2c to it. Found by enabling the firmware's own debug logger over the cable and watching inx→abs live.
-const Z32_INJ_OFF = 0xd7b10; // free flash, VA 0x030E4B10
+// V3.1.9 bytes; relocate() fills in the addresses for the profile in use.
 const Z32_INJ: number[] = [
   0xce,0xe5,0x6f,0x10, 0x8e,0xdc,0x00,0x20, 0xae,0xdc,0x01,0x20, 0xee,0xdd,0x02,0x20,
   0x4c,0x75, 0x24,0xea, 0x0e,0x03, 0x84,0xec, 0xf4,0x36, 0x80,0x94, 0x87,0x6c, 0x03,0x6c,
@@ -167,9 +211,6 @@ const Z32_INJ: number[] = [
 // each redirect points at its own 22-byte trampoline that loads zoneIdx = *(u16)(ctx + 0x14*band + 0x10e) into
 // r1, then br's into the base injection (whose zone-read line is now `mov r2,r1`). One path, all 32 slots, all
 // bands. Opcodes assembled + verified by disassembling the built image against stock's own encodings.
-const Z32_TRAMP_OFF = 0xd7b70; // two trampolines in free flash past the 84-byte base injection
-const Z32_TRAMP_A_VA = 0x030e4b70; // Setting driver (band in r8)
-const Z32_TRAMP_B_VA = 0x030e4b86; // Sw driver (band in r4)
 const Z32_TRAMPS: number[] = [
   // --- Trampoline A @0xD7B70 (Setting driver, band = r8) ---
   0x21,0xea,0x0e,0x03, // movih32 r1, 0x030e0000
@@ -190,65 +231,80 @@ const Z32_TRAMPS: number[] = [
   0x21,0xd8,0x87,0x10, // ld.h    r1, (r1, 0x10e)       ; r1 = focused zone index
   0xbb,0x07,           // br16    0x030E4B10            ; -> base injection
 ]; // 44 bytes (2 x 22)
-const Z32_REDIR: { off: number; from: number[]; to: number[]; what: string }[] = [
-  { off: 0x5b652, from: [0xfe, 0xe3, 0xed, 0x4b], to: [0x03, 0xe0, 0x9a, 0xe2], what: '_iChnl Sw (knob, band=r4) → trampoline B 0xD7B86' },
-  { off: 0x5bc0a, from: [0xfe, 0xe3, 0x11, 0x49], to: [0x03, 0xe0, 0xb3, 0xdf], what: '_iChnl Setting (knob, band=r8) → trampoline A 0xD7B70' },
-];
+const INJ_BSR = 36; // the injection's call to the record reader
+const Z32_READER_FN = 0x2819c;    // V3.1.9 zone-record reader FUN_0303519c
+const Z32_RESOLVER_FN = 0x24e2c;  // V3.1.9 slot resolver FUN_03031e2c
+const Z32_TRAMP_A = 0x60, Z32_TRAMP_B = 0x76; // trampoline positions relative to injOff
 
-/** Apply the MassiOS M1.0 "32 channels per zone" byte patches in place. Throws if any site does not
- *  hold the expected stock value (wrong firmware version, or already patched). */
-export function applyZone32(fw: Buffer): void {
-  const flip = (off: number, from: number, to: number, what: string) => {
-    if (fw[off] !== from) throw new Error(`zone-32 patch aborted at 0x${off.toString(16)} (${what}): byte is 0x${fw[off].toString(16).padStart(2, '0')}, expected stock 0x${from.toString(16).padStart(2, '0')}. This firmware is the wrong version or already patched.`);
-    fw[off] = to;
-  };
-  for (const o of Z32_STRIDE) flip(o, 0x30, 0x50, 'zone record stride');
-  for (const o of Z32_RDCP) flip(o, 0x30, Z32_READLEN, 'zone read/copy length');
-  for (const o of Z32_IDXCAP) flip(o, 0x3f, 0x25, 'zone index cap');
-  for (const o of Z32_MAXCNT) flip(o, 0x40, 0x26, 'zone max count');
+/** The two knob-driver calls to the stock resolver, and what they become. */
+function redirects(p: FirmwareProfile): FirmwareEdit[] {
+  const res = Z32_RESOLVER_FN + p.shift;
+  return [
+    { off: p.swCall, from: bsr32(p.swCall, res), to: bsr32(p.swCall, p.injOff + Z32_TRAMP_B), what: '_iChnl Sw (knob, band=r4) → trampoline B' },
+    { off: p.setCall, from: bsr32(p.setCall, res), to: bsr32(p.setCall, p.injOff + Z32_TRAMP_A), what: '_iChnl Setting (knob, band=r8) → trampoline A' },
+  ];
+}
+
+/** Injected code with its addresses set for this profile: the movih/ori pair that loads ctxLit (injection @+18,
+ *  trampolines @+0 and @+22) and the call to the zone-record reader (injection @+36). */
+function relocate(p: FirmwareProfile): { inj: number[]; tramps: number[] } {
+  const inj = [...Z32_INJ], tramps = [...Z32_TRAMPS];
+  const hi = p.ctxLit >>> 16, lo = p.ctxLit & 0xffff;
+  const lit = (b: number[], o: number) => { b[o + 2] = hi & 0xff; b[o + 3] = hi >> 8; b[o + 6] = lo & 0xff; b[o + 7] = lo >> 8; };
+  lit(inj, 18); lit(tramps, 0); lit(tramps, 22);
+  bsr32(p.injOff + INJ_BSR, Z32_READER_FN + p.shift).forEach((v, i) => { inj[INJ_BSR + i] = v; });
+  return { inj, tramps };
+}
+
+export interface FirmwareEdit { off: number; from: number[]; to: number[]; what: string }
+
+/** Every byte change of the "32 channels per zone" patch for one firmware version. */
+export function zone32Edits(p: FirmwareProfile): FirmwareEdit[] {
+  const e: FirmwareEdit[] = [];
+  const add = (off: number, from: number[], to: number[], what: string) => { e.push({ off, from, to, what }); };
+  for (const o of Z32_STRIDE) add(o + p.shift, [0x30], [0x50], 'zone record stride');
+  for (const o of Z32_RDCP) add(o + p.shift, [0x30], [Z32_READLEN], 'zone read/copy length');
+  for (const o of Z32_IDXCAP) add(o + p.shift, [0x3f], [0x25], 'zone index cap');
+  for (const o of Z32_MAXCNT) add(o + p.shift, [0x40], [0x26], 'zone max count');
   // ★ THE ON-SCREEN DISPLAY FIX (found 2026-11-29, caught LIVE). FUN_03031e2c ("RadioGetChannel Abs_index")
   // resolves a zone's RELATIVE slot → ABSOLUTE channel. It hard-capped with `cmphsi inx,0x10` (if slot ≥ 16
   // return 0), so on-screen slots 17-32 showed channel 0 (MURS1-1) even though the record stored them. We
   // enabled the firmware's OWN debug logger over the programming cable and watched it: inx=0→abs=167 (FRS 1),
   // inx=21→abs=0 (bug). Raise 16→32. A count-clamp right after (cmphs inx,count @0x03031e4a) bounds inx to the
   // record's real count, so this is safe even on un-migrated 48-byte zones. ONE byte: 0x0f→0x1f (cmphsi 0x10→0x20).
-  flip(0x24e3a, 0x0f, 0x1f, 'abs-index resolver FUN_03031e2c cmphsi inx 0x10→0x20');
-  for (const f of [...Z32_FRAME, ...Z32_DISPFRAME, ...Z32_READER_FRAMES]) {
-    if (fw[f.off] !== f.from[0] || fw[f.off + 1] !== f.from[1]) throw new Error(`zone-32 patch aborted at 0x${f.off.toString(16)} (${f.what}): ${fw[f.off].toString(16)} ${fw[f.off + 1].toString(16)}, expected stock ${f.from[0].toString(16)} ${f.from[1].toString(16)}. Wrong version or already patched.`);
-    fw[f.off] = f.to[0]; fw[f.off + 1] = f.to[1];
+  add(0x24e3a + p.shift, [0x0f], [0x1f], 'abs-index resolver FUN_03031e2c cmphsi inx 0x10→0x20');
+  for (const f of [...Z32_FRAME, ...Z32_DISPFRAME, ...Z32_READER_FRAMES]) add(f.off + p.shift, f.from, f.to, f.what);
+  // The full-record display resolver and the two focused-zone trampolines go into free flash; then the callers are redirected.
+  const { inj, tramps } = relocate(p);
+  add(p.injOff, inj.map(() => 0), inj, 'free flash for the resolver');
+  add(p.injOff + Z32_TRAMP_A, tramps.map(() => 0), tramps, 'free flash for the trampolines');
+  for (const r of redirects(p)) add(r.off, r.from, r.to, r.what);
+  return e;
+}
+
+/** Apply the "32 channels per zone" patch in place. Throws before changing anything if any site does not hold the
+ *  expected stock bytes (wrong firmware version, or already patched). */
+export function applyZone32(fw: Buffer): void {
+  const edits = zone32Edits(mustProfile(fw));
+  for (const x of edits) if (!at(fw, x.off, x.from)) {
+    const hex = (v: number[]) => v.slice(0, 8).map((n) => n.toString(16).padStart(2, '0')).join(' ');
+    throw new Error(`zone-32 patch aborted at 0x${x.off.toString(16)} (${x.what}): found ${hex([...fw.subarray(x.off, x.off + x.from.length)])}, expected ${hex(x.from)}. Wrong version or already patched.`);
   }
-  // Inject the full-record display resolver into free flash, then redirect the 3 display callers to it.
-  for (let i = 0; i < Z32_INJ.length; i++) {
-    if (fw[Z32_INJ_OFF + i] !== 0x00) throw new Error(`zone-32 injection aborted: free flash 0x${(Z32_INJ_OFF + i).toString(16)} holds 0x${fw[Z32_INJ_OFF + i].toString(16)}, expected 0x00. Wrong version or already patched.`);
-    fw[Z32_INJ_OFF + i] = Z32_INJ[i];
-  }
-  // Write the two focused-zone trampolines (M1.4 multi-zone display fix).
-  for (let i = 0; i < Z32_TRAMPS.length; i++) {
-    if (fw[Z32_TRAMP_OFF + i] !== 0x00) throw new Error(`zone-32 trampoline aborted: free flash 0x${(Z32_TRAMP_OFF + i).toString(16)} holds 0x${fw[Z32_TRAMP_OFF + i].toString(16)}, expected 0x00. Wrong version or already patched.`);
-    fw[Z32_TRAMP_OFF + i] = Z32_TRAMPS[i];
-  }
-  void Z32_TRAMP_A_VA; void Z32_TRAMP_B_VA;
-  for (const r of Z32_REDIR) {
-    if (!r.from.every((b, i) => fw[r.off + i] === b)) throw new Error(`zone-32 redirect aborted at 0x${r.off.toString(16)} (${r.what}): ${r.from.map((_, i) => fw[r.off + i].toString(16)).join(' ')}, expected ${r.from.map(b => b.toString(16)).join(' ')}. Wrong version or already patched.`);
-    r.to.forEach((b, i) => { fw[r.off + i] = b; });
-  }
+  for (const x of edits) x.to.forEach((v, i) => { fw[x.off + i] = v; });
 }
 
 /** True if the image already has the zone-32 patches (first stride site = 0x50). */
 export function hasZone32(fw: Buffer): boolean {
-  return fw.length === FW_SIZE && fw[Z32_STRIDE[0]] === 0x50;
+  const p = profileBySize(fw);
+  return !!p && fw[Z32_STRIDE[0] + p.shift] === 0x50;
 }
 
 export interface FirmwarePatch { bootImage?: Buffer; powerOnTone?: boolean; zone32?: boolean; }
 
 /** Apply a set of patches to a base firmware buffer, returning a new patched buffer. */
 export function patchFirmware(base: Buffer, patch: FirmwarePatch): Buffer {
-  if (!isValidFirmware(base)) throw new Error(`not an HD2 firmware image (${base.length} bytes, expected ${FW_SIZE})`);
-  // Refuse to patch ANY image we don't recognize as the supported stock (V3.1.9). Patching the wrong
-  // version at these offsets can brick the radio, and the bootloader won't catch it — so we catch it here.
-  if (!firmwareRecognized(base)) {
-    throw new Error(`this is not a recognized Ailunce HD2 V3 stock ${STOCK_BASE} image (the fingerprint at the known offsets does not match). Refusing to patch — flashing a wrong-version or already-patched image can brick the radio. Use your radio's own stock ${STOCK_BASE} firmware dump.`);
-  }
+  // Refuse ANY image we don't recognize: the bootloader won't catch a wrong version, so we do.
+  mustProfile(base);
   const fw = Buffer.from(base);
   if (patch.bootImage) applyBootImage(fw, patch.bootImage);
   if (patch.powerOnTone !== undefined) applyPowerOnTone(fw, patch.powerOnTone);

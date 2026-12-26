@@ -8,15 +8,15 @@ lacks (e.g. more channels per zone). It is flashed the same way as a normal firm
 
 ## ⚠️ READ THIS FIRST — how NOT to brick your radio
 
-**MassiOS patches are locked to one exact stock firmware version.** Every patch is a change at a specific
-byte offset. Those offsets are only correct for the stock version the build was made from. Flash a MassiOS
+**A MassiOS build only fits the stock version it was made from.** Two stock versions are supported: **V3.1.9** and
+**V3.2.1**. Every patch is a change at a specific byte offset, and those offsets differ between versions. Flash a MassiOS
 build onto a radio running a *different* stock version and the patches land on the wrong code — that can
 corrupt or brick the radio.
 
 Before you flash **anything**:
 
 1. **Check your radio's stock firmware version.** On the radio / in the CPS, read *Radio Information → Firmware
-   Version*. The current baseline is **V3.1.9**.
+   Version*. It must be **V3.1.9** or **V3.2.1**.
 2. **Confirm it matches the MassiOS build's stated base.** Every MassiOS release names its base, e.g.
    *"MassiOS 1.0 (base HD2 V3.1.9)"*. If your stock firmware is **not** that exact version, **do not flash it.**
 3. **Back up your own stock firmware first.** Read/save your radio's current firmware to a `.bin` and keep it.
@@ -52,6 +52,7 @@ build, so it is always obvious (a) that the radio is modified and (b) which stoc
 | MassiOS | Base stock | Adds | Status |
 |---|---|---|---|
 | M0.x | HD2 V3.1.9 | Custom boot image, startup-chime off | Pre-release (cosmetic only) |
+| **M1.x** | HD2 V3.2.1 | 32 channels per zone, same patch as V3.1.9 | **Not yet tested on a radio.** Checked against the V3.2.1 code instruction by instruction |
 | **M1.0** | HD2 V3.1.9 | **32 channels per zone** (was 16); max zones 64 → 38 | **✅ Hardware-tested — displays, selects & transmits all 32** |
 
 > **M1.0 note:** raising the per-zone channel limit also lowers the max number of zones from 64 to 38 (the
@@ -70,30 +71,36 @@ build, so it is always obvious (a) that the radio is modified and (b) which stoc
 
 ---
 
-## How to install MassiOS M1.0 — step by step
+## How to install the 32-channel firmware, step by step
 
-You need: an **Ailunce HD2 V3** on stock **V3.1.9**, the **Massi CPS** app, your **programming cable**, and your
-own **stock V3.1.9 `.bin`** (download Ailunce's official V3.1.9 firmware, or save your radio's current firmware).
-Keep that stock `.bin` — it is your recovery image.
+You need an **Ailunce HD2 V3** on stock **V3.1.9 or V3.2.1**, the **Massi CPS** app, your **programming cable**, and
+Ailunce's stock `.bin` for the version your radio runs. Keep that file: it is your recovery image.
 
-**1. Confirm your version.** On the radio: *Radio Information → Firmware Version*. It must read **V3.1.9**. If it
-doesn't, stop — this build is not for your stock (see the brick rule at the top).
+The zones go on **before** the firmware. The 32-channel firmware reads larger zone records, and it may not start if the
+radio still holds 16-channel ones.
 
-**2. Build the firmware.** In Massi CPS → **Firmware**: *Choose firmware* and pick your stock V3.1.9 `.bin`, then
-tick **"Build 32-channels-per-zone patch"** (and optionally a custom boot image / startup-chime off). The app will
-only build on a recognized V3.1.9 image — if it refuses, your base is wrong.
+**1. Read the radio** in Massi CPS and Save a copy. Check *Radio Information → Firmware Version*: it must read V3.1.9 or
+V3.2.1.
 
-**3. Put the radio in DFU (bootloader) mode.** Power the radio **off** → hold **PTT + PF1** together → power **on**.
-The screen stays dark — that's correct. Connect the cable and pick the port.
+**2. Build the firmware.** On the **Firmware** screen, choose the stock `.bin` for that same version and tick **"Build
+32-channels-per-zone patch"**. The app refuses files it doesn't recognize.
 
-**4. Flash.** Click **Flash to radio** and wait for it to finish, then let the radio boot.
+**3. Open your 32-channel codeplug.** Either a codeplug saved by Massi CPS with 32-channel zones, or a `.json` from the Retevis
+CPS (see below). If its zones hold more than 16 channels, the app asks before switching to the 32-channel layout.
 
-**5. Load your zones (required — this is what fills the extra channels).** The radio now *reads* 32-channel zones
-but still has your old 16-channel zone data. In Massi CPS → **Zone List**, tick **"MassiOS 32-ch zones"**, then
-**Open** your codeplug (or **Read** the radio), build/edit zones with up to 32 channels, and **Write** to the radio.
+**4. Write it to the radio, then turn the radio off.** Until the new firmware is on, zones will show the wrong channels.
 
-**6. Power-cycle the radio.** Turn it off and on normally. Open a zone — you now have up to 32 channels per zone,
-and they display, select and transmit.
+**5. Start the bootloader.** With the radio off, hold **PTT + PF1** and turn it on. The screen stays dark.
+
+**6. Flash to radio.** Wait for it to finish and let the radio start.
+
+**7. Check it.** Read the radio again and compare, then step through a zone with more than 16 channels on both VFOs.
+
+### Opening a Retevis CPS codeplug
+
+*File → Open* accepts an HD2 V3 `.json` saved by the Retevis CPS. Read the radio first: the file's channels, zones, contacts,
+radio IDs, RX groups, scan lists and one-touch calls are laid over it, and your settings, encryption keys, alarms and VFOs stay as
+they are on the radio. The Retevis CPS will save zones with more than 16 channels, but it can't write them to a radio.
 
 **If anything goes wrong:** DFU again (off → PTT+PF1 → on) and flash your **stock `.bin`** back. The radio recovers
 every time. A clean power-cycle after any flash is what the programming handshake needs before the CPS will connect.

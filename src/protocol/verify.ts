@@ -1,5 +1,8 @@
 // Protocol self-test — prints the HD2 handshake frame and checks invariants.
 // Run:  npm run verify
+import { PROFILES as FW_PROFILES, zone32Edits, applyZone32, patchFirmware, hasZone32, firmwareProfile, baseVersionMatches } from '../firmware/patch.js';
+import { importRetevisCodeplug, isRetevisCodeplug, retevisMaxZone } from '../codeplug/hd2_retevis.js';
+import { parseZones, detectZoneFormat, setZoneFormat, getZoneFormat } from '../codeplug/hd2.js';
 import { parseCtbCodeplug } from '../codeplug/ctb.js';
 import { buildClone as cloneBuild, encodeRadioIdBcd as cloneEncId, encodeRadioName as cloneEncName, diffItems as cloneDiff } from '../codeplug/mototrbo_clone.js';
 import { planKeyWrites as pkPlan, keyHidden as pkHidden, fillKeySlots as pkFill } from '../codeplug/mototrbo_privacy.js';
@@ -2607,6 +2610,54 @@ console.log('\nMOTOTRBO channel codec round-trip:');
   const imp = bfCsvImport(csv.replace('4.0W', '1.0W').replace('446.000000', '300.000000') + '11,"A,B",146.520000,,0.000000,,88.5,88.5,023,NN,023,Tone->Tone,AM,5.00,,50W,,,,,\r\n12,lo,146.520000,,0.000000,,88.5,88.5,023,NN,023,Tone->Tone,NFM,5.00,S,50W,,,,,\r\n');
   check('BF-F8HP CHIRP CSV import: out-of-band/AM rows kept + reported, 50W → High, names filtered, range 9..12 with gap erase',
     imp.mems.length === 4 && imp.mems[0][1] === 'keep' && imp.mems[1][1] === null && imp.mems[2][1] === 'keep' && (imp.mems[3][1] as any).power === 'High' && (imp.mems[3][1] as any).name === 'LO' && imp.errors.length === 2);
+}
+
+// ── HD2 V3 32-channel firmware patch: V3.1.9 and V3.2.1 profiles (no firmware in the repo: a blank image carries only the
+// stock bytes each edit expects). The V3.2.1 numbers were read from the stock file's disassembly, not derived from `shift`. ──
+{
+  const stock = (p: (typeof FW_PROFILES)[number]) => {
+    const fw = Buffer.alloc(p.size, 0);
+    for (const e of zone32Edits(p)) e.from.forEach((b, i) => { fw[e.off + i] = b; });
+    for (const o of [0x7f58, 0x8224]) { fw[o + p.shift] = 0xc8; fw[o + p.shift + 1] = 0x14; }
+    return fw;
+  };
+  const [v319, v321] = FW_PROFILES;
+  const hexAt = (b: Buffer, o: number, n: number) => b.subarray(o, o + n).toString('hex');
+  const a = patchFirmware(stock(v319), { zone32: true }), b = patchFirmware(stock(v321), { zone32: true });
+  check('firmware V3.1.9: redirects + resolver call = the hardware-proven M1.4 bytes',
+    hexAt(a, 0x5b652, 4) === '03e09ae2' && hexAt(a, 0x5bc0a, 4) === '03e0b3df' && hexAt(a, 0xd7b10 + 18, 8) === '24ea0e0384ecf436' && hexAt(a, 0xd7b10 + 36, 4) === 'fae33483');
+  check('firmware V3.2.1: stock calls at 0x5b6fa / 0x5bcb2 reach the resolver', hexAt(stock(v321), 0x5b6fa, 4) === 'fee3c14b' && hexAt(stock(v321), 0x5bcb2, 4) === 'fee3e548');
+  check('firmware V3.2.1: redirects reach the trampolines at 0xd8202 / 0xd81ec', hexAt(b, 0x5b6fa, 4) === '03e084e5' && hexAt(b, 0x5bcb2, 4) === '03e09de2');
+  check('firmware V3.2.1: context literal 0x030e3d5c in all three places', [0xd818c + 18, 0xd81ec, 0xd8202].every((o) => b.readUInt16LE(o + 2) === 0x030e && b.readUInt16LE(o + 6) === 0x3d5c));
+  check('firmware V3.2.1: resolver calls the record reader at 0x281ec', (() => { const o = 0xd818c + 36; let d = ((b.readUInt16LE(o) & 0x3ff) << 16) | b.readUInt16LE(o + 2); if (d >> 25) d -= 1 << 26; return o + d * 2 === 0x281ec; })());
+  check('firmware V3.2.1: zone stride, cap and boot-reader frame patched', b[0x281c2] === 0x50 && b[0x281ba] === 0x25 && b[0x24e8a] === 0x1f && hexAt(b, 0x114fa, 2) === '3814' && hasZone32(b));
+  const refuses = (fw: Buffer) => { const c = Buffer.from(fw); try { applyZone32(fw); return false; } catch { return fw.equals(c); } };
+  const other = stock(v321); other[0x5b6fc] ^= 1;
+  const late = stock(v321); late[0xd8210] = 1;
+  check('firmware: refuses an unknown build, a used patch area and a second patch, changing nothing', refuses(other) && refuses(late) && refuses(b) && firmwareProfile(Buffer.alloc(909000)) === null);
+  check('firmware: radio version must match the file', baseVersionMatches('V3.2.1', v321.version) && !baseVersionMatches('V3.1.9', v321.version));
+}
+
+// ── Retevis CPS .json → HD2 V3 image ──
+{
+  const C = V3_OFF.chData + 6002, blank = Buffer.alloc(1065300, 0xa5);
+  const ch = (n: number, x: object) => ({ ChNum: n, ChannelSheetName: `CH${n + 1}`, ChannelMode: 0, BandWidth: 3, ChPower: 2, ChannelPower: 3, ReciverFre: 146.5, LaunchFre: 146.5, ReciverValueIndex: '0', LaunchValueIndex: '0',
+    LaunchTime: 10, VoxLevel: 2, Scan_System: 7, PTTIdType: 2, ColorCode: 1, IsValidTxContact: true, TxContactType: 0, TxContact: 0, RadioId: 1, EncryptType: 1, GpsCallType: 3, GPSContactType: 1, GpsContact: 524287, ...x });
+  const file = (zone: number[], extra: object[] = []) => ({ RadioType: 'HD2', HD2_ChannelData: [{ ...ch(3000, {}), IsVFOCH: true }, ...Array.from({ length: 32 }, (_, i) => ch(i, {})), ...extra],
+    HD2_ZoneData: [{ AreaSheetName: 'ONE', AreaChannelList: zone }, { AreaSheetName: 'TWO', AreaChannelList: [40] }], HD2_FavoriteContactData: [{ CallAlias: 'TG', CallType: 0, ContactID: 31088 }], HD2_RadioIdData: [{ Alias: 'me', RadioId: 1234567 }],
+    HD2_RXGroupData: [], HD2_ScanData: [], HD2_DMRSettingData: { RadioID: 1234567 } });
+  const dmr = ch(40, { ChannelMode: 1, BandWidth: 1, LaunchValueIndex: 'D023I', ReciverValueIndex: '88.5', TxContactType: 255, Slot: 1, DMRWrokingMode: 1 });
+  const all = Array.from({ length: 32 }, (_, i) => i);
+  const im = importRetevisCodeplug(blank, file(all, [dmr]), true);
+  const chans = v3ParseCh(im), z = parseZones(im);
+  check('Retevis import: 32-channel zone + slot-addressed channels, VFO row skipped', chans.length === 33 && chans[32].num === 41 && z[0].channels.length === 32 && z[0].channels[31] === 32 && z[1].channels[0] === 41 && detectZoneFormat(im));
+  // TX contact None = TxContactType 255: "none" bit 20 plus the low bit of 255 in the 1-bit type field (bit 19).
+  check('Retevis import: DMR record bytes = the OEM layout', im.subarray(C + 40 * 64 + 14, C + 40 * 64 + 43).toString('hex') === '1009' + 'a069bb08'.repeat(2) + '4375' + '00' + 'c013' + '0a' + '00' + '02' + '07' + '00' + '20' + '0000' + '31' + '00' + '180000' + '01');
+  check('Retevis import: settings, encryption and VFO blocks untouched', im.subarray(92, 240).equals(blank.subarray(92, 240)) && im.subarray(625620, 634590).equals(blank.subarray(625620, 634590)) && im.subarray(201444, 201644).equals(blank.subarray(201444, 201644)));
+  const fails16 = (f: any) => { setZoneFormat(false); try { importRetevisCodeplug(blank, f, false); return false; } catch { return getZoneFormat().rec === 48; } };
+  check('Retevis import: refuses >16 channels on the stock layout and zones pointing at empty channels', fails16(file(all, [dmr])) && fails16(file([0])));
+  check('Retevis import: recognizes the file and its fullest zone', isRetevisCodeplug(file(all)) && !isRetevisCodeplug({ _rawBase64: '' }) && retevisMaxZone(file(all)) === 32);
+  setZoneFormat(false);
 }
 
 console.log(fails === 0 ? '\nALL PASS' : `\n${fails} FAILED`);

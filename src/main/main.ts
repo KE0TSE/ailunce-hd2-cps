@@ -6,7 +6,7 @@ import { writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import * as os from 'node:os';
 import { buildHandshake, HD2_RADIO_ID, DEFAULT_BAUD } from '../protocol/rdtp.js';
 import { readCodeplug, readBlockInto, readAddrBook, type BlockLengths } from './reader.js';
-import { patchFirmware, isValidFirmware, getPowerOnTone, FW_SIZE } from '../firmware/patch.js';
+import { patchFirmware, getPowerOnTone, firmwareProfile, SUPPORTED_BASES } from '../firmware/patch.js';
 import { flashFirmware } from './flash.js';
 import { parseTw, serializeTw } from '../codeplug/hd2v1.js';
 import { C7000Session } from './c7000.js';
@@ -53,6 +53,7 @@ import { encodeV1AddrBook, parseV1AddrBook, v1AddrBookWriteAreas, AB_BITMAP_BLOC
 import { TwImageSession, twToImage, imageToTw, TW_FREQSET_OFFSET, composeImageFromRead, writeImageToRadio } from '../codeplug/hd2v1_twimage.js';
 import { readV1, writeV1Channels, writeV1RadioIds, writeV1Contacts, writeV1Settings, writeV1Zones, writeV1RxGroupLists, writeV1QuickText, parseV1Freqset, encodeV1Freqset, V1_IARU, CHAN_BLOCK_BASE, CONTACT_BLOCK, ZONE_BLOCK, RXGL_BLOCK, QT_BLOCK, CONFIG_PAGES, SLOT_OFFSET, SLOT_STRIDE, ZONE_REGION_BLOCKS, RXGL_REGION_BLOCKS, QT_REGION_BLOCKS, CONTACT_REGION_BLOCKS, parseV1Contacts, V1_SETTINGS, type V1ReadResult, type V1Channel, type V1RadioId, type V1Contact, type V1Zone, type V1RxGroupList, type V1QuickText, type V1OneKeyCall, type V1Encryption, type V1Dtmf, type V1Fm, type V1Vfos, type V1Freqset } from '../codeplug/hd2v1_radio.js';
 import { writeBlock, writeAddrBook, type AddrBookEntry } from './writer.js';
+import { importRetevisCodeplug, isRetevisCodeplug, retevisMaxZone, type RetevisCodeplug } from '../codeplug/hd2_retevis.js';
 import { codeplugToJson, parseVfoChannels, writeVfoChannels, VFOCH_OFF, VFOCH_TYPE, VFOCH_BLOCK_LEN, applySettings, parseSettings, parseEncryption, applyEncryption, writeChannelData, parseRadioIds, writeRadioIdData, parseZones, writeZoneData, setZoneFormat, getZoneFormat, detectZoneFormat, parseContacts, writeContactData, parseRxGroups, writeRxGroupData, parseQuickText, writeQuickTextData, QUICKTEXT_TYPE, QUICKTEXT_BLOCK_LEN, parseFm, writeFmData, FM_TYPE, FM_BLOCK_LEN, parseFmSetting, applyFmSetting, type FmSettingEdit, parseOneTouch, writeOneTouchData, ONETOUCH_TYPE, ONETOUCH_BLOCK_LEN, parseScans, writeScanData, SCAN_TYPE, SCAN_BLOCK_LEN, parseDmrBasic, applyDmrBasic, DMRBASIC_TYPE, DMRBASIC_BLOCK_LEN, parseAlarms, writeAlarmData, ALARM_TYPE, ALARM_BLOCK_LEN, parseDtmf, writeDtmfData, DTMF_TYPE, DTMF_BLOCK_LEN, type DtmfEdit, parseDtmfSetting, applyDtmfSetting, type DtmfSettingEdit, parseVfoScan, applyVfoScan, VFOSCAN_TYPE, VFOSCAN_BLOCK_LEN, type VfoScanEdit, type ScanEdit, type DmrBasicEdit, type AlarmEdit, type QuickTextEdit, type FmEdit, type OneTouchEdit, BLOB_SIZE, SETTINGDATA_TYPE, CHDATA_TYPE, CHDATA_FULL_LEN, ENCRYPT_TYPE, ENC_BLOCK_LEN, RADIOID_TYPE, RADIOID_BLOCK_LEN, ZONE_TYPE, ZONE_BLOCK_LEN, CONTACT_TYPE, CONTACT_BLOCK_LEN, RXGROUP_TYPE, RXGROUP_BLOCK_LEN, OFF, type SettingsEdit, type ChannelEdit, type EncKey, type RadioIdEdit, type ZoneEdit, type ContactEdit, type RxGroupEdit } from '../codeplug/hd2.js';
 
 // esbuild bundles this file as CommonJS, so Node provides __dirname natively.
@@ -194,6 +195,27 @@ ipcMain.handle('codeplug:hd2Blank', async () => {
   }
   return { ok: false, error: 'no bundled default codeplug' };
 });
+// A codeplug saved by the Retevis CPS: its channels, zones, contacts, radio IDs, RX groups, scan lists and one-touch calls are
+// laid over the codeplug already loaded, so the radio's own settings are kept. Zones over 16 channels switch the image to the
+// 32-channel layout. That layout is only right for the 32-channel firmware, and a radio can't tell us which one it runs.
+async function openRetevis(obj: RetevisCodeplug) {
+  if (!lastBlob) return { ok: false as const, error: 'this is a Retevis CPS codeplug. Read your radio first, then open it: your settings are kept and its channels, zones and contacts are loaded over them' };
+  let massi32 = getZoneFormat().rec === 80;
+  const most = retevisMaxZone(obj);
+  if (most > 16 && !massi32) {
+    const { dialog } = await import('electron');
+    const a = await dialog.showMessageBox(win!, {
+      type: 'warning', buttons: ['Cancel', 'Use 32-channel zones'], defaultId: 0, cancelId: 0, noLink: true,
+      message: `This codeplug has zones with up to ${most} channels.`,
+      detail: 'Stock firmware holds 16 channels per zone and will show the wrong channels if you write this to it.\n\nContinue only if this radio has the 32-channel firmware, or you are about to install it.',
+    });
+    if (a.response !== 1) return { ok: false as const, error: 'canceled' };
+    massi32 = true;
+  }
+  try { lastBlob = importRetevisCodeplug(lastBlob, obj, massi32); }
+  catch (e: any) { return { ok: false as const, error: String(e?.message ?? e) }; }
+  return { ok: true as const, retevis: true, zoneFormat: massi32 ? 'massios' as const : 'stock' as const, ...codeplugToJson(lastBlob) };
+}
 ipcMain.handle('codeplug:open', async () => {
   const { dialog } = await import('electron');
   const res = await dialog.showOpenDialog(win!, { properties: ['openFile'], filters: [{ name: 'Codeplug (JSON)', extensions: ['json'] }, { name: 'Raw codeplug', extensions: ['bin'] }] });
@@ -205,9 +227,10 @@ ipcMain.handle('codeplug:open', async () => {
   if (/\.json$/i.test(srcPath)) {
     // Self-contained .json: exact bytes are embedded as base64 "_rawBase64". Read them straight out.
     let obj: Record<string, unknown>;
-    try { obj = JSON.parse(fs.readFileSync(srcPath, 'utf8')); }
+    try { obj = JSON.parse(fs.readFileSync(srcPath, 'utf8').replace(/^\uFEFF/, '')); }
     catch { return { ok: false, error: 'this .json is not valid JSON' }; }
     if (obj && (obj._zoneFormat === 'massios' || obj._zoneFormat === 'stock')) openZoneFmt = obj._zoneFormat;
+    if (isRetevisCodeplug(obj as unknown)) return openRetevis(obj as RetevisCodeplug);
     const raw = obj && typeof obj._rawBase64 === 'string' ? (obj._rawBase64 as string) : '';
     if (raw) {
       buf = Buffer.from(raw, 'base64');
@@ -2013,9 +2036,10 @@ ipcMain.handle('firmware:pickBase', async () => {
   if (res.canceled || !res.filePaths[0]) return { ok: false, error: 'canceled' };
   const fs = await import('node:fs');
   const buf = fs.readFileSync(res.filePaths[0]);
-  if (!isValidFirmware(buf)) return { ok: false, error: `not an HD2 firmware (${buf.length} bytes, expected ${FW_SIZE})` };
+  const profile = firmwareProfile(buf);
+  if (!profile) return { ok: false, error: `not an Ailunce HD2 V3 ${SUPPORTED_BASES} firmware file (${buf.length} bytes)` };
   firmwareBase = Buffer.from(buf);
-  return { ok: true, path: res.filePaths[0], name: res.filePaths[0].split('/').pop(), powerOnTone: getPowerOnTone(firmwareBase) };
+  return { ok: true, path: res.filePaths[0], name: res.filePaths[0].split(/[\\/]/).pop(), powerOnTone: getPowerOnTone(firmwareBase), version: profile.version };
 });
 
 ipcMain.handle('firmware:savePatched', async (_e, patch: { bootImage?: string; powerOnTone?: boolean; zone32?: boolean }) => {

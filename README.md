@@ -30,7 +30,7 @@ SmartScreen (Windows). That's expected; allow it to run.
 
 > ℹ️ **Looking for "the patch"?** There isn't a separate patch or firmware file — **the 32-channel
 > firmware patch is built into the app.** Download the installer above, open **Firmware**, load your
-> own stock V3.1.9, and it patches your firmware for you. (A loose firmware file would be Retevis's
+> own stock V3.1.9 or V3.2.1, and it patches your firmware for you. (A loose firmware file would be Retevis's
 > copyright and would brick radios on the wrong version — so the app does it safely instead.)
 
 ---
@@ -50,7 +50,7 @@ The **Firmware** screen patches **your own** stock firmware to add:
 - **Startup-chime off** (keeps the keypad/PTT beeps)
 
 The patcher is built into the app — there is **no firmware file to download** (that would be Retevis's
-copyright, and a wrong-version flash bricks the radio). You load your own stock **V3.1.9** image and the
+copyright, and a wrong-version flash bricks the radio). You load your own stock **V3.1.9** or **V3.2.1** image and the
 app patches it for *your* radio; it refuses any other base version.
 
 ➡️ **Full firmware install steps + brick-safety rules: [MASSIOS.md](MASSIOS.md)**
@@ -86,7 +86,7 @@ Flashing firmware is the only risky operation, and it's recoverable:
 2. Hold **PTT + PF1** together, then power **on** (screen stays dark = DFU/bootloader mode).
 3. Reflash your **stock `.bin`** (or a correct MassiOS build).
 
-**Keep your own stock `.bin` on hand every time you flash.** MassiOS is locked to stock **V3.1.9** —
+**Keep your own stock `.bin` on hand every time you flash.** MassiOS supports stock **V3.1.9** and **V3.2.1** (V3.2.1 not yet tested on a radio) —
 see [MASSIOS.md](MASSIOS.md) before flashing anything.
 
 ---

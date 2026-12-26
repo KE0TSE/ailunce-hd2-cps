@@ -1391,7 +1391,7 @@
           <div class="form4">
             <label>Firmware file</label>
             <div class="wide checks"><button id="fw-base">Choose firmware .bin…</button>
-              <span id="fw-baseName" class="muted" style="font-size:12px">Pick your stock dump (e.g. RECOVERY_stock_original.bin). 908,048 bytes.</span></div>
+              <span id="fw-baseName" class="muted" style="font-size:12px">Pick the stock Ailunce file for your version: V3.1.9 or V3.2.1.</span></div>
           </div>
         </fieldset>
         <fieldset id="fw-sec-image">
@@ -1423,7 +1423,7 @@
             <div class="wide checks">
               <label><input type="checkbox" id="fw-zone32"> Build 32-channels-per-zone patch</label></div>
           </div>
-          <div class="muted" style="font-size:11px;margin-top:6px;max-width:660px">Raises the per-zone channel limit 16→32 (max zones drops 64→38). <b>Hardware-proven — displays, selects and transmits all 32 on the radio.</b> Once flashed, the CPS <b>auto-detects</b> the 32-ch zone format whenever you Read or Open — no toggle to set. V3.1.9 only; keep your stock recovery .bin.</div>
+          <div class="muted" style="font-size:11px;margin-top:6px;max-width:660px">Raises the per-zone channel limit 16→32 (max zones drops 64→38). Works with stock <b>V3.1.9</b> (proven on hardware) and <b>V3.2.1</b> (not yet tested on a radio). <b>Order matters:</b> write your 32-channel codeplug to the radio first, then flash. After that, Read and Open detect 32-channel zones on their own. Keep your stock .bin for recovery.</div>
         </fieldset>
         <div class="frow" id="fw-sec-save">
           <button id="fw-save" class="primary" disabled>⬇ Save patched firmware…</button>

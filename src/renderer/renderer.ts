@@ -239,7 +239,7 @@ declare global {
       writeAnytone(payload: { channels?: Array<Record<string, unknown>>; contacts?: Array<Record<string, unknown>>; radioIds?: Array<Record<string, unknown>>; zones?: Array<Record<string, unknown>>; groupLists?: Array<Record<string, unknown>>; scanLists?: Array<Record<string, unknown>>; settings?: Record<string, number | boolean | string>; dtmf?: Array<Record<string, unknown>>; twoTone?: Array<Record<string, unknown>>; fiveTone?: Array<Record<string, unknown>>; aprs?: Record<string, unknown>; roamCh?: Array<Record<string, unknown>> }): Promise<{ ok: boolean; error?: string; wrote?: number; warnings?: string[] }>;
       writeV1(payload: { channels?: Array<Record<string, unknown>>; radioIds?: Array<Record<string, unknown>>; contacts?: Array<Record<string, unknown>>; settings?: Record<string, number | string | boolean>; zones?: Array<Record<string, unknown>>; rxGroupLists?: Array<Record<string, unknown>>; quickText?: Array<Record<string, unknown>>; oneKeyCall?: Array<Record<string, unknown>>; enc?: Record<string, Array<number | string | null>>; dtmf?: V1DtmfData; fm?: V1FmData; vfos?: { a?: Channel | null; b?: Channel | null }; freqset?: typeof v1Fs }): Promise<{ ok: boolean; error?: string; chunksWritten?: number }>;
       save(): Promise<{ ok: boolean; error?: string; path?: string }>;
-      fwPickBase(): Promise<{ ok: boolean; error?: string; path?: string; name?: string; powerOnTone?: boolean }>;
+      fwPickBase(): Promise<{ ok: boolean; error?: string; path?: string; name?: string; powerOnTone?: boolean; version?: string }>;
       fwSavePatched(patch: { bootImage?: string; powerOnTone?: boolean; zone32?: boolean }): Promise<{ ok: boolean; error?: string; path?: string }>;
       zoneSetFormat(massiOS: boolean): Promise<{ ok: boolean }>;
       checkUpdate(): Promise<{ current: string; latest?: string; newer: boolean; url: string; error?: string }>;
@@ -2800,7 +2800,7 @@ let alarms: AlarmSys[] = [];
 let dtmf: DtmfSys[] = [];
 // Firmware version last read from the radio (for the flash version guard). '' = unknown (no Read yet).
 let radioFirmware = '';
-const MASSIOS_BASE = 'V3.1.9';  // the stock version MassiOS firmware patches target
+let fwBaseVersion = '';   // stock version of the firmware file picked on the Firmware screen
 let dtmfSetting: DtmfSetting | null = null;
 let vfoScan: VfoScan | null = null;
 let fmSetting: FmSetting | null = null;
@@ -10381,6 +10381,12 @@ $('open').onclick = async () => {
   const r = await window.radio.open();
   if (!r.ok) { setStatus(r.error === 'canceled' ? 'idle' : 'bad', r.error === 'canceled' ? 'ready' : 'open failed: ' + (r.error ?? '')); return; }
   // Zone layout (stock 48-byte vs MassiOS 80-byte) is auto-detected by the backend and surfaced in populate() — no toggle.
+  if ((r as any).retevis) {   // Retevis CPS file laid over the loaded codeplug: only these sections changed
+    populate(r); ($('save') as HTMLButtonElement).disabled = false; codeplugLoaded = true;
+    channelsDirty = zonesDirty = contactsDirty = radioIdsDirty = rxGroupsDirty = scansDirty = oneTouchDirty = dmrBasicDirty = true;
+    setStatus('ok', `loaded ${channels.length} channels, ${zones.length} zones and ${contacts.length} contacts from the Retevis file. Your settings are kept. Click Write to send it to the radio`);
+    return;
+  }
   setStatus('ok', 'loaded file — click Write to flash it to the radio'); populate(r); ($('save') as HTMLButtonElement).disabled = false;
   codeplugLoaded = true;
   // Opened codeplugs are a full replacement: mark every section pending so one Write flashes the whole thing.
@@ -10410,8 +10416,8 @@ function fwUpdateButtons() {
 $('fw-base').onclick = async () => {
   const r = await window.radio.fwPickBase();
   if (!r.ok) { if (r.error !== 'canceled') $('fw-baseName').textContent = 'error: ' + (r.error ?? ''); return; }
-  fwBaseLoaded = true;
-  $('fw-baseName').textContent = `${r.name} ✓`;
+  fwBaseLoaded = true; fwBaseVersion = r.version ?? '';
+  $('fw-baseName').textContent = `${r.name} ✓ stock ${fwBaseVersion}`;
   (r.powerOnTone ? $<HTMLInputElement>('fw-tone-on') : $<HTMLInputElement>('fw-tone-off')).checked = true;
   fwUpdateButtons();
 };
@@ -10468,16 +10474,19 @@ $('fw-save').onclick = async () => {
 $('fw-flash').onclick = async () => {
   const path = $<HTMLSelectElement>('ports').value;
   if (!path || path.startsWith('—')) { $('fwProbeStatus').textContent = 'pick the port up top (click Refresh)'; return; }
-  // VERSION GUARD: MassiOS patches are built for stock V3.1.9 ONLY. Flashing onto a different stock can brick.
+  // VERSION GUARD: the picked file is recognized by its bytes; it must also be the version this radio runs.
+  if (!fwBaseLoaded) { $('fwProbeStatus').textContent = 'choose your stock firmware file first'; return; }
   const rv = (radioFirmware.match(/\d+\.\d+\.\d+/) || [''])[0];
-  const want = (MASSIOS_BASE.match(/\d+\.\d+\.\d+/) || [''])[0];
+  const want = (fwBaseVersion.match(/\d+\.\d+\.\d+/) || [''])[0];
   if (!radioFirmware) {
-    if (!confirm(`⚠ This radio hasn't been read, so I can't verify its firmware version.\n\nMassiOS firmware is built for stock ${MASSIOS_BASE} ONLY — flashing onto a different version can brick the radio.\n\nDo a 📻 Read first to verify, or flash anyway at your own risk?`)) return;
+    if (!confirm(`This radio hasn't been read, so its firmware version can't be checked.\n\nYour firmware file is ${fwBaseVersion}. The radio should already be running stock ${fwBaseVersion}.\n\nCancel and do a Read first, or flash anyway at your own risk?`)) return;
   } else if (rv !== want) {
-    $('fwProbeStatus').textContent = `BLOCKED — radio reports ${radioFirmware}, but this build is for stock ${MASSIOS_BASE} only`;
-    alert(`Flash blocked.\n\nThis radio reports firmware ${radioFirmware}, but this MassiOS build is built for stock ${MASSIOS_BASE} only. The patch offsets would land on the wrong code and likely brick the radio.\n\nUse a MassiOS build matched to ${radioFirmware}, or restore stock ${MASSIOS_BASE} first.`);
+    $('fwProbeStatus').textContent = `BLOCKED: radio reports ${radioFirmware}, but the firmware file is ${fwBaseVersion}`;
+    alert(`Flash blocked.\n\nThis radio runs ${radioFirmware}, but the firmware file you chose is ${fwBaseVersion}.\n\nChoose the stock ${radioFirmware} file, or update the radio to stock ${fwBaseVersion} first.`);
     return;
   }
+  if ($<HTMLInputElement>('fw-zone32').checked && zoneMaxCh !== 32
+    && !confirm('The 32-channel firmware needs 32-channel zones on the radio, or it may not start.\n\nThe codeplug open now has 16-channel zones. Open your 32-channel codeplug and Write it to the radio first, then flash.\n\nFlash anyway?')) return;
   if (!confirm('Flash firmware to the radio?\n\nThe radio must be in DFU mode (power off, hold PTT+PF1, power on).\nHave your stock recovery .bin ready — a failed flash is fixed by re-entering DFU and flashing again.\n\nDo not unplug the cable during the flash.')) return;
   const btn = $<HTMLButtonElement>('fw-flash'); btn.disabled = true;
   ($<HTMLButtonElement>('fw-probe')).disabled = true;
