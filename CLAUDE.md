@@ -483,4 +483,4 @@ capture of the OEM frmLOGO. Full writeup: `docs/POWERON_LOGO.md`, memory `refere
   `rxGroups`, `radioIds`, `scans`, `dtmf`, `alarms`, `quickText` or `zones` directly: go through `v3ContactOp` / `v3…Op`, which move the
   links. (2) One Touch contact = 0-based list position (firmware `FUN_0306a2f0`; an OEM-written record agreed). (3) All HD2 serial traffic goes through
   `src/main/link.ts` (complete frame + CRC + retry). A lost page is an error, never 0xff filler. (4) Write reads lists back
-  (`radio:verify`); settings and VFO blocks are not compared because the radio changes them. Not yet run on a real radio when written.
+  (`radio:verify`); settings and VFO blocks are not compared because the radio changes them. KE0TSE confirmed 1.1.2 working on his radio 2026-12-26.
