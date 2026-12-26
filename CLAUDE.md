@@ -353,6 +353,13 @@ inside a zip (2026-12-23) — raw reads ship as `.bin` (same bytes); no nested z
 - `hd2_retevis.ts` lays a Retevis CPS `.json` over the loaded image. Checked byte for byte against the CPS's ByteField layout on 1,258 channels.
 - Zones first, then firmware: with 48-byte zone records on the radio the 32-channel firmware can boot-loop.
 
+- **App name = MM ComTech CPS** (v1.1.0, 2026-12-25); the update check points at KE0TSE/ailunce-hd2-cps. Keep the credit to Maximus Sego in
+  About, README and NOTICE, and keep `~/.massi/` (users' saved keys live there).
+- `repeaterbook.ts` reads the user's own RepeaterBook export (CHIRP format). Never call RepeaterBook from this app: KE0TSE's API approval covers
+  only the web flasher, and a token can't ship in a public app. Never commit RepeaterBook or RadioID data (tests use made-up rows).
+- RadioID: the app only opens their download page and imports the user's file. A shared or built-in download needs their approval first.
+- Save now includes on-screen changes that haven't been written to the radio (it used to drop them).
+
 ## Codeplug `.json` is self-contained (2026-11-28)
 Save embeds the exact bytes as `_rawBase64` + `_zoneFormat` INSIDE the `.json` (no `.bin` sibling). Open reads them straight from the `.json` — a lone `.json` opens with zero loss (legacy pre-embed `.json` falls back to a `.bin` sibling). `codeplug:open`/`codeplug:save` in `main.ts`. Always "Open the `.json`", never a `.bin`.
 

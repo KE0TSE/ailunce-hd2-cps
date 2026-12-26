@@ -1,4 +1,7 @@
-# Massi CPS + MassiOS — Ailunce HD2 programming software & custom firmware
+# MM ComTech CPS + MassiOS — Ailunce HD2 programming software & custom firmware
+
+> **MM ComTech CPS** is KE0TSE's fork of [Massi CPS](https://github.com/massieffect/ailunce-hd2-cps) by Maximus Sego. It adds
+> 32-channel zones on HD2 stock firmware V3.2.1, Retevis CPS codeplug files, a full-size DMR address book and RepeaterBook file import.
 
 **Cross-platform (macOS · Linux · Windows)** open-source programming software for the **Ailunce HD2**
 DMR radio — a clean-room alternative to the stock Retevis CPS — plus **MassiOS**, a custom-firmware
@@ -21,9 +24,9 @@ Get the installer for your OS from the **[latest release](../../releases/latest)
 
 | OS | File |
 |----|------|
-| **macOS** (Apple Silicon) | `Massi CPS-x.y.z-arm64.dmg` |
-| **Windows** | `Massi CPS Setup x.y.z.exe` |
-| **Linux** | `Massi CPS-x.y.z.AppImage` |
+| **macOS** (Apple Silicon) | `MM ComTech CPS-x.y.z-arm64.dmg` |
+| **Windows** | `MM ComTech CPS Setup x.y.z.exe` |
+| **Linux** | `MM ComTech CPS-x.y.z.AppImage` |
 
 These are **unsigned community builds** — your OS will warn "unidentified developer" (macOS) or
 SmartScreen (Windows). That's expected; allow it to run.

@@ -10,7 +10,11 @@ const COLS: Record<string, string[]> = {
   city: ['city'], state: ['state', 'province'], country: ['country'],
 };
 const callType = (s: string) => (/^\d+$/.test(s) ? Number(s) : /priv/i.test(s) ? 1 : /all/i.test(s) ? 2 : /group/i.test(s) ? 0 : 1);
-const text = (s: string) => s.trim().slice(0, 16).trimEnd();
+// The radio's text is plain ASCII: José → Jose, and nothing cut off mid-word that a shorter name would fit.
+const plain = (s: string) => s.normalize('NFD').replace(/[^\x20-\x7e]/g, '').replace(/\s+/g, ' ').trim();
+const text = (s: string) => plain(s).slice(0, 16).trimEnd();
+const COUNTRY: Record<string, string> = { 'argentina republic': 'Argentina', 'korea republic of': 'South Korea', 'dominican republic': 'Dominican Rep.', 'trinidad and tobago': 'Trinidad+Tobago',
+  'bosnia and hercegovina': 'Bosnia Herzegov.', 'bosnia and herzegovina': 'Bosnia Herzegov.' };
 
 export function addrBookFromCsv(rows: string[][]): { entries: AddrBookRow[]; skipped: number } {
   if (!rows.length) throw new Error('the file is empty');
@@ -23,10 +27,10 @@ export function addrBookFromCsv(rows: string[][]): { entries: AddrBookRow[]; ski
     if (!r.some((c) => c.trim())) continue;
     const g = (k: string) => (ix[k] >= 0 ? r[ix[k]] ?? '' : '').trim();
     const id = /^\d+$/.test(g('dmrId')) ? Number(g('dmrId')) : 0, t = ix.callType >= 0 ? callType(g('callType')) : 1;
-    const alias = text(g('alias') || `${g('callsign')} ${g('first')}`);
+    const alias = text(g('alias') || `${g('callsign').toUpperCase()} ${plain(g('first')).split(' ')[0]}`);
     if (!alias || id < 1 || id > ADDRBOOK_ID_MAX || t > 2 || seen.has(id)) { skipped++; continue; }
     seen.add(id);
-    entries.push({ alias, callType: t, dmrId: id, city: text(g('city')), state: text(g('state')), country: text(g('country')) });
+    entries.push({ alias, callType: t, dmrId: id, city: text(g('city')), state: text(g('state')), country: text(COUNTRY[g('country').toLowerCase()] ?? g('country')) });
   }
   if (!entries.length) throw new Error('no contacts with a DMR ID were found. The columns must be: Alias, CallType, DMR ID, City, State, Country');
   if (entries.length > ADDRBOOK_MAX) throw new Error(`${entries.length.toLocaleString()} contacts, but the radio holds ${ADDRBOOK_MAX.toLocaleString()}`);

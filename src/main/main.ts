@@ -67,7 +67,7 @@ function createWindow() {
   win = new BrowserWindow({
     width: 980,
     height: 680,
-    title: 'Massi CPS',
+    title: 'MM ComTech CPS',
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
   });
   win.loadFile(path.join(__dirname, 'index.html'));
@@ -1074,7 +1074,7 @@ ipcMain.handle('radio:mototrboWrite', async (_e, edited: any[], commit: boolean,
     const { loadPrivacyStore } = await import('./mototrbo_keys.js');
     const plan = planKeyWrites(creates as any, overwrites as any, deletes as any, loadPrivacyStore());
     if (plan.missing.length) {
-      return { ok: false, error: `Enter the key value for Key ID ${plan.missing.join(', ')} on the Security screen. The radio hides key values, so Massi needs them to rewrite those key slots. Nothing was written.` };
+      return { ok: false, error: `Enter the key value for Key ID ${plan.missing.join(', ')} on the Security screen. The radio hides key values, so the app needs them to rewrite those key slots. Nothing was written.` };
     }
     // Key-slot recreates are expected delete→create pairs, not a user structural change — don't count them.
     const structural = plan.creates.length > 0 || plan.deletes.length > 0;
@@ -1719,7 +1719,36 @@ ipcMain.handle('radio:writeAnytone', async (_e, payload: AnytoneWritePayload) =>
   }
 });
 
-ipcMain.handle('codeplug:save', async () => {
+// Changes made on screen but not written to the radio yet, by section (only the changed ones are sent).
+interface PendingEdits {
+  settings?: SettingsEdit; channels?: ChannelEdit[]; vfos?: ChannelEdit[]; zones?: ZoneEdit[]; radioIds?: RadioIdEdit[]; contacts?: ContactEdit[]; rxGroups?: RxGroupEdit[];
+  quickText?: QuickTextEdit[]; scans?: ScanEdit[]; dmrBasic?: DmrBasicEdit; alarms?: AlarmEdit[]; dtmf?: DtmfEdit[]; dtmfSetting?: DtmfSettingEdit; vfoScan?: VfoScanEdit;
+  fmSetting?: FmSettingEdit; fm?: FmEdit[]; oneTouch?: OneTouchEdit[]; encryption?: EncKey[];
+}
+/** A copy of the loaded codeplug with those changes in it, encoded in the same order Write uses. */
+function withPending(base: Buffer, e: PendingEdits): Buffer {
+  const b = Buffer.from(base);
+  if (e.settings) applySettings(b, e.settings);
+  if (e.channels) writeChannelData(b, e.channels);
+  if (e.vfos?.length && parseVfoChannels(b).length) writeVfoChannels(b, e.vfos);
+  if (e.zones) writeZoneData(b, e.zones);
+  if (e.radioIds) writeRadioIdData(b, e.radioIds);
+  if (e.contacts) writeContactData(b, e.contacts);
+  if (e.rxGroups) writeRxGroupData(b, e.rxGroups);
+  if (e.quickText) writeQuickTextData(b, e.quickText);
+  if (e.scans) writeScanData(b, e.scans);
+  if (e.dmrBasic) applyDmrBasic(b, e.dmrBasic);
+  if (e.alarms) writeAlarmData(b, e.alarms);
+  if (e.dtmf) writeDtmfData(b, e.dtmf);
+  if (e.dtmfSetting) applyDtmfSetting(b, e.dtmfSetting);
+  if (e.vfoScan) applyVfoScan(b, e.vfoScan);
+  if (e.fmSetting) applyFmSetting(b, e.fmSetting);
+  if (e.fm) writeFmData(b, e.fm);
+  if (e.oneTouch) writeOneTouchData(b, e.oneTouch);
+  if (e.encryption) applyEncryption(b, e.encryption);
+  return b;
+}
+ipcMain.handle('codeplug:save', async (_e, pending?: PendingEdits) => {
   if (!lastBlob) return { ok: false, error: 'nothing read yet' };
   const { dialog } = await import('electron');
   const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
@@ -1730,7 +1759,8 @@ ipcMain.handle('codeplug:save', async () => {
   // Self-contained .json: the human-readable parse PLUS the exact bytes embedded as base64, so this one
   // file is the whole codeplug — opens and writes back with zero loss, no .bin companion needed.
   // _zoneFormat records whether zones are the stock 48-byte or MassiOS 80-byte layout so Open reads them right.
-  const out = { ...codeplugToJson(lastBlob), _zoneFormat: getZoneFormat().rec === 80 ? 'massios' : 'stock', _rawBase64: lastBlob.toString('base64') };
+  const blob = withPending(lastBlob, pending ?? {});   // a copy: the loaded image stays what the radio has until Write
+  const out = { ...codeplugToJson(blob), _zoneFormat: getZoneFormat().rec === 80 ? 'massios' : 'stock', _rawBase64: blob.toString('base64') };
   fs.writeFileSync(jsonPath, JSON.stringify(out, null, 2));
   return { ok: true, path: jsonPath };
 });
@@ -2064,12 +2094,12 @@ ipcMain.handle('firmware:savePatched', async (_e, patch: { bootImage?: string; p
 
 // --- update check: ask GitHub for the latest release tag, compare to our own version. No user data is
 //     sent (generic User-Agent only); fails silently offline. Only pops up when a NEWER version exists. ---
-const REPO_SLUG = 'massieffect/ailunce-hd2-cps';
+const REPO_SLUG = 'KE0TSE/ailunce-hd2-cps';
 function fetchJson(url: string, depth = 0): Promise<any> {
   return new Promise((resolve, reject) => {
     if (depth > 4) return reject(new Error('too many redirects'));
     const https = require('node:https');
-    https.get(url, { headers: { 'User-Agent': 'Massi-CPS-update-check', 'Accept': 'application/vnd.github+json' }, timeout: 8000 }, (res: any) => {
+    https.get(url, { headers: { 'User-Agent': 'MMComTech-CPS-update-check', 'Accept': 'application/vnd.github+json' }, timeout: 8000 }, (res: any) => {
       const sc = res.statusCode ?? 0;
       if (sc >= 300 && sc < 400 && res.headers.location) { res.resume(); return fetchJson(res.headers.location, depth + 1).then(resolve, reject); }
       if (sc !== 200) { res.resume(); return reject(new Error('HTTP ' + sc)); }
@@ -2101,22 +2131,27 @@ ipcMain.handle('app:checkUpdate', async (_e, manual?: boolean) => {
   if (win) {
     const { dialog, shell } = await import('electron');
     if (r.newer) {
-      const b = await dialog.showMessageBox(win, { type: 'info', title: 'Update available', message: `A newer version of Massi CPS is available: ${r.latest}`, detail: `You have ${r.current}. Open the download page?`, buttons: ['Download', 'Later'], defaultId: 0, cancelId: 1 });
+      const b = await dialog.showMessageBox(win, { type: 'info', title: 'Update available', message: `A newer version of MM ComTech CPS is available: ${r.latest}`, detail: `You have ${r.current}. Open the download page?`, buttons: ['Download', 'Later'], defaultId: 0, cancelId: 1 });
       if (b.response === 0) shell.openExternal(r.url);
     } else if (manual) {
-      dialog.showMessageBox(win, { type: 'info', title: 'Massi CPS', message: r.error ? "Couldn't check for updates" : `You're up to date (${r.current}).`, detail: r.error ? `Check your connection and try again.\n(${r.error})` : undefined, buttons: ['OK'] });
+      dialog.showMessageBox(win, { type: 'info', title: 'MM ComTech CPS', message: r.error ? "Couldn't check for updates" : `You're up to date (${r.current}).`, detail: r.error ? `Check your connection and try again.\n(${r.error})` : undefined, buttons: ['OK'] });
     }
   }
   return r;
 });
 
-// Help > About Massi CPS — native dialog; version comes from app.getVersion() so it's never stale.
+// Address Book > Get DMR ID list: RadioID.net's own download page, in the user's browser. The app itself never fetches or
+// passes on RadioID data, which its data policy reserves for registered integrations.
+ipcMain.handle('app:openRadioId', async () => { const { shell } = await import('electron'); await shell.openExternal('https://radioid.net/database/dumps'); return { ok: true }; });
+
+// Help > About MM ComTech CPS — native dialog; version comes from app.getVersion() so it's never stale.
 ipcMain.handle('app:about', async () => {
   if (!win) return { ok: false };
   const { dialog, shell } = await import('electron');
   const v = app.getVersion();
   const detail =
-    'A free, open-source multi-radio codeplug programmer.\n\n' +
+    'A free, open-source multi-radio codeplug programmer, by Mountain Man ComTech (KE0TSE).\n' +
+    'Based on Massi CPS and MassiOS by Maximus Sego (github.com/massieffect/ailunce-hd2-cps).\n\n' +
     'Radios: Ailunce HD2 (V3 & V1), Baofeng DM-32UV, Baofeng BF-F8HP,\n' +
     'Anytone D878UVII+, Radioddity GD-AT10G, Retevis RT97S.\n\n' +
     'Includes MassiOS — optional open custom firmware for the Ailunce HD2\n' +
@@ -2126,7 +2161,7 @@ ipcMain.handle('app:about', async () => {
     'Not affiliated with or endorsed by Ailunce, Retevis, Anytone, Baofeng,\n' +
     'or Radioddity. All product names and trademarks are the property of\n' +
     'their respective owners.';
-  const b = await dialog.showMessageBox(win, { type: 'info', title: 'About Massi CPS', message: `Massi CPS ${v}`, detail, buttons: ['OK', 'Project page (GitHub)'], defaultId: 0, cancelId: 0 });
+  const b = await dialog.showMessageBox(win, { type: 'info', title: 'About MM ComTech CPS', message: `MM ComTech CPS ${v}`, detail, buttons: ['OK', 'Project page (GitHub)'], defaultId: 0, cancelId: 0 });
   if (b.response === 1) shell.openExternal(`https://github.com/${REPO_SLUG}`);
   return { ok: true };
 });
@@ -2137,7 +2172,7 @@ app.whenReady().then(() => {
   setTimeout(() => { checkForUpdate().then(async (r) => {
     if (r.newer && win) {
       const { dialog, shell } = await import('electron');
-      const b = await dialog.showMessageBox(win, { type: 'info', title: 'Update available', message: `A newer version of Massi CPS is available: ${r.latest}`, detail: `You have ${r.current}. Open the download page?`, buttons: ['Download', 'Later'], defaultId: 0, cancelId: 1 });
+      const b = await dialog.showMessageBox(win, { type: 'info', title: 'Update available', message: `A newer version of MM ComTech CPS is available: ${r.latest}`, detail: `You have ${r.current}. Open the download page?`, buttons: ['Download', 'Later'], defaultId: 0, cancelId: 1 });
       if (b.response === 0) shell.openExternal(r.url);
     }
   }).catch(() => {}); }, 4000);

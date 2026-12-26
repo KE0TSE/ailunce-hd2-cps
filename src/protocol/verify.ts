@@ -1,5 +1,6 @@
 // Protocol self-test — prints the HD2 handshake frame and checks invariants.
 // Run:  npm run verify
+import { parseRepeaterBook, repeaterNames } from '../codeplug/repeaterbook.js';
 import { addrBookFromCsv } from '../codeplug/addrbook_csv.js';
 import { PROFILES as FW_PROFILES, zone32Edits, applyZone32, patchFirmware, hasZone32, firmwareProfile, baseVersionMatches } from '../firmware/patch.js';
 import { importRetevisCodeplug, isRetevisCodeplug, retevisMaxZone } from '../codeplug/hd2_retevis.js';
@@ -2674,6 +2675,19 @@ console.log('\nMOTOTRBO channel codec round-trip:');
   check('Address book CSV: own export and RadioID user.csv give the same entry; duplicate skipped', JSON.stringify(own.entries) === JSON.stringify(rid.entries) && own.skipped === 1 && own.entries[0].dmrId === 1234567 && own.entries[0].callType === 1);
   let refused = false; try { addrBookFromCsv([['Alias', 'CallType', 'DMR ID', 'City', 'State', 'Country'], ['N0CALL', '1234567', '0', 'Land', 'Town', 'State']]); } catch { refused = true; }
   check('Address book CSV: IDs in the wrong column are refused, not loaded as zeros', refused);
+}
+
+// ── RepeaterBook export (CHIRP format) → HD2 channels. Made-up repeaters only: no RepeaterBook data in the repo. ──
+{
+  const H = ['Location', 'Name', 'Frequency', 'Duplex', 'Offset', 'Tone', 'rToneFreq', 'cToneFreq', 'DtcsCode', 'DtcsPolarity', 'Mode', 'TStep', 'Comment', 'RxDtcsCode', 'CrossMode'];
+  const row = (f: string, d: string, o: string, t: string, r: string, c: string, m: string, x = 'Tone->Tone', pol = 'NN') => ['1', 'N0CALL Town', f, d, o, t, r, c, '023', pol, m, '5', 'Town', '054', x];
+  const L = parseRepeaterBook([H, row('447.0', '-', '5', 'Tone', '100.0', '88.5', 'FM'), row('147.0', '+', '0.6', 'TSQL', '103.5', '103.5', 'FM'), row('146.7', '-', '0.6', 'TSQL', '131.8', '69.3', 'FM'), row('145.1', '-', '0.6', 'TSQL', '88.5', '123.0', 'FM'),
+    row('448.0', '-', '5', '', '88.5', '88.5', 'DIG'), row('449.0', '-', '5', '', '88.5', '88.5', 'DV'), row('927.8', '-', '25', '', '88.5', '88.5', 'FM'), row('446.0', '-', '5', 'Cross', '100.0', '88.5', 'FM', 'Tone->DTCS', 'NR')]);
+  const T = (t: any) => (t.type === 'off' ? 'off' : t.type === 'ctcss' ? String(t.hz) : `${t.type}${t.code}`);
+  check('RepeaterBook: offsets and tones', L[0].txMHz === 442 && T(L[0].txTone) === '100' && T(L[0].rxTone) === 'off' && L[1].txMHz === 147.6 && T(L[1].rxTone) === '103.5' && T(L[7].txTone) === '100' && T(L[7].rxTone) === 'dcsI54');
+  check('RepeaterBook: two listed tones → likely uplink, receive open, flagged', T(L[2].txTone) === '131.8' && T(L[2].rxTone) === 'off' && !!L[2].check && T(L[3].txTone) === '123' && !!L[3].check);
+  check('RepeaterBook: digital flagged, D-STAR and 900 MHz refused', L[4].kind === 'dmr' && !!L[4].check && !L[4].skip && !!L[5].skip && !!L[6].skip);
+  const N = repeaterNames(L, ['N0CALL UHF']); check('RepeaterBook: names unique, 12 characters at most, not already used', new Set(N).size === N.length && N.every((n) => n.length <= 12) && !N.includes('N0CALL UHF'));
 }
 
 console.log(fails === 0 ? '\nALL PASS' : `\n${fails} FAILED`);

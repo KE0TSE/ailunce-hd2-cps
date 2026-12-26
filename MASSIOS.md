@@ -73,19 +73,19 @@ build, so it is always obvious (a) that the radio is modified and (b) which stoc
 
 ## How to install the 32-channel firmware, step by step
 
-You need an **Ailunce HD2 V3** on stock **V3.1.9 or V3.2.1**, the **Massi CPS** app, your **programming cable**, and
+You need an **Ailunce HD2 V3** on stock **V3.1.9 or V3.2.1**, the **MM ComTech CPS** app, your **programming cable**, and
 Ailunce's stock `.bin` for the version your radio runs. Keep that file: it is your recovery image.
 
 The zones go on **before** the firmware. The 32-channel firmware reads larger zone records, and it may not start if the
 radio still holds 16-channel ones.
 
-**1. Read the radio** in Massi CPS and Save a copy. Check *Radio Information → Firmware Version*: it must read V3.1.9 or
+**1. Read the radio** in MM ComTech CPS and Save a copy. Check *Radio Information → Firmware Version*: it must read V3.1.9 or
 V3.2.1.
 
 **2. Build the firmware.** On the **Firmware** screen, choose the stock `.bin` for that same version and tick **"Build
 32-channels-per-zone patch"**. The app refuses files it doesn't recognize.
 
-**3. Open your 32-channel codeplug.** Either a codeplug saved by Massi CPS with 32-channel zones, or a `.json` from the Retevis
+**3. Open your 32-channel codeplug.** Either a codeplug saved by MM ComTech CPS with 32-channel zones, or a `.json` from the Retevis
 CPS (see below). If its zones hold more than 16 channels, the app asks before switching to the 32-channel layout.
 
 **4. Write it to the radio, then turn the radio off.** Until the new firmware is on, zones will show the wrong channels.

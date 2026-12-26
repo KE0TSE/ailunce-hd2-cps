@@ -1,6 +1,6 @@
 ===============================================================================
   MassiOS for the Ailunce HD2 (V3) - Install Instructions
-  32 channels per zone (stock is 16)  |  via the Massi CPS app
+  32 channels per zone (stock is 16)  |  via the MM ComTech CPS app
 ===============================================================================
 
 -------------------------------------------------------------------------------
@@ -28,7 +28,7 @@ A build for the wrong version can brick the radio.
 -------------------------------------------------------------------------------
 
   - Ailunce HD2 V3 on stock firmware V3.1.9 or V3.2.1
-  - The Massi CPS app (download for Mac / Windows / Linux from the Releases page)
+  - The MM ComTech CPS app (download for Mac / Windows / Linux from the Releases page)
   - Your USB programming cable
   - The stock .bin for your version  (= your recovery image)
 
@@ -40,7 +40,7 @@ A build for the wrong version can brick the radio.
   The zones go on BEFORE the firmware. The 32-channel firmware may not start
   if the radio still holds 16-channel zones.
 
-  STEP 1.  READ THE RADIO in Massi CPS and Save a copy. Confirm the firmware
+  STEP 1.  READ THE RADIO in MM ComTech CPS and Save a copy. Confirm the firmware
            version (see above).
 
   STEP 2.  BUILD THE FIRMWARE. On the Firmware screen:
@@ -48,7 +48,7 @@ A build for the wrong version can brick the radio.
              - tick "Build 32-channels-per-zone patch"
            If the app refuses the file, it is the wrong one.
 
-  STEP 3.  OPEN YOUR 32-CHANNEL CODEPLUG (one saved by Massi CPS, or an HD2
+  STEP 3.  OPEN YOUR 32-CHANNEL CODEPLUG (one saved by MM ComTech CPS, or an HD2
            .json saved by the Retevis CPS) and choose "Use 32-channel zones"
            if asked.
 

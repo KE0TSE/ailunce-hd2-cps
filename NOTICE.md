@@ -1,5 +1,9 @@
 # Licensing notice
 
+**MM ComTech CPS** is KE0TSE's fork of **Massi CPS** by Maximus Sego
+(<https://github.com/massieffect/ailunce-hd2-cps>), used under its MIT license. MassiOS, the 32-channel firmware patch for the
+Ailunce HD2, is also his work; this fork adds stock V3.2.1 support to it.
+
 This project is **MIT licensed** (see `LICENSE`), **with two exceptions**:
 
 - `src/main/uv5r.ts`

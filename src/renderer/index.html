@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:" />
-  <title>Massi CPS</title>
+  <title>MM ComTech CPS</title>
   <style>
     :root {
       color-scheme: light dark;
@@ -480,8 +480,8 @@
       <div class="mitem" data-act="radios">Select Radio…</div>
     </div></div>
     <!-- HD2 V1: the OEM V1.10 menu bar = File · Function · Device · Language · Window · Help (+ the menu-bar
-         "Update the Radio system time" Yes/No combo). Window is the OEM's MDI window list — Massi is single-window,
-         so it is omitted (documented in PARITY_GAPS.md). Model + Check for Updates are Massi additions. -->
+         "Update the Radio system time" Yes/No combo). Window is the OEM's MDI window list — the app is single-window,
+         so it is omitted (documented in PARITY_GAPS.md). Model + Check for Updates are our additions. -->
     <div class="menu" data-menu data-tool-radio="v1"><div class="mtitle">Function</div><div class="menu-drop">
       <div class="mitem" data-act="v1PowerPic">PowerOn Logo</div>
     </div></div>
@@ -499,7 +499,7 @@
     </div></div>
     <div class="menu" data-menu data-tool-radio="v1 v3"><div class="mtitle">Language</div><div class="menu-drop">
       <div class="mitem"><span class="mcheck">✓</span>English</div>
-      <div class="mitem disabled" data-tool-radio="v3" title="Massi's interface is English-only">简体中文</div>
+      <div class="mitem disabled" data-tool-radio="v3" title="The app's interface is English-only">简体中文</div>
     </div></div>
     <div class="menu" data-menu data-hide-radio="v1 v3"><div class="mtitle">Setting</div><div class="menu-drop">
       <div class="mitem" data-act="comsetting">COM Setting…</div>
@@ -544,18 +544,18 @@
       <div class="mitem" data-tool-radio="mototrbo" data-act="trboViewExpert"><span class="mcheck" id="trboExpertCheck">✓</span>Expert View</div>
     </div></div>
     <div class="menu" data-menu data-tool-radio="v1"><div class="mtitle">Window</div><div class="menu-drop" id="v1WindowMenu">
-      <div class="mitem disabled" title="Massi shows one screen at a time">Cascade</div>
-      <div class="mitem disabled" title="Massi shows one screen at a time">Tile</div>
-      <div class="mitem disabled" title="Massi shows one screen at a time">Arrange Icons</div>
+      <div class="mitem disabled" title="The app shows one screen at a time">Cascade</div>
+      <div class="mitem disabled" title="The app shows one screen at a time">Tile</div>
+      <div class="mitem disabled" title="The app shows one screen at a time">Arrange Icons</div>
       <div class="msep"></div>
     </div></div>
     <div class="menu" data-menu data-tool-radio="v3"><div class="mtitle">About</div><div class="menu-drop">
-      <div class="mitem" data-act="about">About Massi CPS</div>
+      <div class="mitem" data-act="about">About MM ComTech CPS</div>
       <div class="mitem" data-act="checkUpdate">Check for Updates…</div>
     </div></div>
     <div class="menu" data-menu data-hide-radio="v3"><div class="mtitle">Help</div><div class="menu-drop">
       <div class="mitem" data-act="checkUpdate">Check for Updates…</div>
-      <div class="mitem" data-act="about">About Massi CPS</div>
+      <div class="mitem" data-act="about">About MM ComTech CPS</div>
     </div></div>
     <span class="v1-updtime" data-tool-radio="v1">Update the Radio system time
       <select id="v1UpdTime"><option value="1" selected>Yes</option><option value="0">No</option></select></span>
@@ -569,7 +569,7 @@
 
   <!-- MOTOTRBO-only chrome: a faithful rebuild of the Motorola CPS menu bar + icon toolbar, from the OEM's own
        mainmenustrip definition. Shown only when the Motorola XPR 6550 is selected (applyRadioModel swaps it in for
-       #sharedMenubar). Items Massi performs are wired via data-act + enabled; everything else is greyed, matching
+       #sharedMenubar). Items the app performs are wired via data-act + enabled; everything else is greyed, matching
        the OEM, which itself greys most commands until a context applies. Reuses the shared .menu / .mitem[data-act]
        machinery so the existing dropdown + runMenuAction wiring drives it. Icons are generic glyphs, NOT the OEM art. -->
   <div class="menubar trbo-chrome" id="trboMenubar" style="display:none">
@@ -998,7 +998,7 @@
         </div>
         <!-- HD2 V3 = the OEM Channel List toolbar (Channel.cs): Export · Import · Up · Down · Insert · Insert Copy · Delete · Delete & Up -->
         <div class="toolbar" id="chV3Bar" hidden>
-          <button id="v3ch-export">Export</button><button id="v3ch-import">Import</button>
+          <button id="v3ch-export">Export</button><button id="v3ch-import">Import</button><button id="v3ch-rb">Import RepeaterBook file</button>
           <button id="v3ch-up">Up</button><button id="v3ch-down">Down</button>
           <button id="v3ch-ins">Insert</button><button id="v3ch-inscopy" disabled>Insert Copy</button>
           <button id="v3ch-del">Delete</button><button id="v3ch-delup">Delete &amp; Up</button>
@@ -1253,7 +1253,7 @@
       <section id="view-encryption" hidden>
         <!-- HD2 V3 Encryption = the OEM's 4 tabs (Normal Encryption · ARC4 Algorithm · AES128 Algorithm · AES256 Algorithm), 16 keys
              each, hex of the OEM fixed length (4 / 14 / 32 / 64). The Enhanced table is kept by the codec but has no OEM tab.
-             The Alias column is a Massi addition kept at the owner's request (PARITY_GAPS.md). -->
+             The Alias column is an addition of ours kept at the owner's request (PARITY_GAPS.md). -->
         <select id="encType" hidden></select><span id="encStatus" hidden></span>
         <div class="frow" id="encTabs" style="gap:0;border-bottom:1px solid #b8b8b8"></div>
         <div class="v3btns" id="encBtns" style="margin:10px 0"><button id="enc-export">Export</button><button id="enc-import">Import</button></div>

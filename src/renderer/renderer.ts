@@ -1,5 +1,6 @@
 // Pure UI — talks to the main process via the preload `radio` bridge.
 export {};
+import { parseRepeaterBook, repeaterNames } from '../codeplug/repeaterbook.js';
 import { addrBookFromCsv } from '../codeplug/addrbook_csv.js';
 import { BFF8HP_SETTINGS_SCHEMA } from '../codeplug/bff8hp.js';
 import { type BfMem, type BfCol, BF_COLS, BF_COL_LABELS, bfMemFromChannel, bfChannelFromMem, bfNewMem, bfCell, bfCellRaw, bfHidden, bfChoices, bfSetCell, bfValidate, bfCsvExport, bfCsvImport, chirpFreq, chirpParseFreq, BF_CROSS, BF_DUPLEXES } from '../codeplug/bff8hp_chirp.js';
@@ -239,7 +240,8 @@ declare global {
       openAnytoneRdt(): Promise<{ ok: boolean; error?: string; source?: string; path?: string; model?: string; firmware?: string; channelCount?: number; channels?: Array<Record<string, unknown>>; contacts?: Array<Record<string, unknown>>; radioIds?: Array<Record<string, unknown>>; zones?: Array<Record<string, unknown>>; groupLists?: Array<Record<string, unknown>>; scanLists?: Array<Record<string, unknown>>; settings?: Record<string, number | boolean | string>; settingsSchema?: V1SettingField[] }>;
       writeAnytone(payload: { channels?: Array<Record<string, unknown>>; contacts?: Array<Record<string, unknown>>; radioIds?: Array<Record<string, unknown>>; zones?: Array<Record<string, unknown>>; groupLists?: Array<Record<string, unknown>>; scanLists?: Array<Record<string, unknown>>; settings?: Record<string, number | boolean | string>; dtmf?: Array<Record<string, unknown>>; twoTone?: Array<Record<string, unknown>>; fiveTone?: Array<Record<string, unknown>>; aprs?: Record<string, unknown>; roamCh?: Array<Record<string, unknown>> }): Promise<{ ok: boolean; error?: string; wrote?: number; warnings?: string[] }>;
       writeV1(payload: { channels?: Array<Record<string, unknown>>; radioIds?: Array<Record<string, unknown>>; contacts?: Array<Record<string, unknown>>; settings?: Record<string, number | string | boolean>; zones?: Array<Record<string, unknown>>; rxGroupLists?: Array<Record<string, unknown>>; quickText?: Array<Record<string, unknown>>; oneKeyCall?: Array<Record<string, unknown>>; enc?: Record<string, Array<number | string | null>>; dtmf?: V1DtmfData; fm?: V1FmData; vfos?: { a?: Channel | null; b?: Channel | null }; freqset?: typeof v1Fs }): Promise<{ ok: boolean; error?: string; chunksWritten?: number }>;
-      save(): Promise<{ ok: boolean; error?: string; path?: string }>;
+      save(pending?: unknown): Promise<{ ok: boolean; error?: string; path?: string }>;
+      openRadioId(): Promise<{ ok: boolean }>;
       fwPickBase(): Promise<{ ok: boolean; error?: string; path?: string; name?: string; powerOnTone?: boolean; version?: string }>;
       fwSavePatched(patch: { bootImage?: string; powerOnTone?: boolean; zone32?: boolean }): Promise<{ ok: boolean; error?: string; path?: string }>;
       zoneSetFormat(massiOS: boolean): Promise<{ ok: boolean }>;
@@ -739,7 +741,7 @@ function renderAnytoneEnc(): void {
   const v = anyEncView;
   const seg = document.getElementById('anyEncType') as HTMLSelectElement | null; if (seg && seg.value !== v) seg.value = v;
   const hint = document.getElementById('anyEncHint');
-  if (hint) hint.textContent = v === 'AES' ? 'AES — set a line On, then type a hex key OR paste the OEM CPS key string (e.g. "s43Lej…"); Massi converts it to the real radio key automatically. A channel references the line number.'
+  if (hint) hint.textContent = v === 'AES' ? 'AES — set a line On, then type a hex key OR paste the OEM CPS key string (e.g. "s43Lej…"); the app converts it to the real radio key automatically. A channel references the line number.'
     : v === 'ARC4' ? 'ARC4 — set a line On, then enter 10 hex digits. A channel references the line number.' : 'Basic Encryption Code — a 4-hex (16-bit) code per slot, 32 slots (factory FFFF).';
   const bulk = document.getElementById('anyEncBulkWrap'); if (bulk) bulk.hidden = v === 'BASIC';
   // Full fixed grid like the OEM: EVERY slot is a numbered line (32 basic / 255 AES-ARC4).
@@ -1328,7 +1330,7 @@ async function bfImportCsv(): Promise<void> {
   const f = await window.radio.bfCsvOpen();
   if (!f.ok) { if (f.error && f.error !== 'canceled') setStatus('bad', f.error); return; }
   const name = (f.path ?? '').split('/').pop();
-  if (!confirm(`Import not recommended\n\nThe recommended procedure for importing memories is to open the source file and copy/paste memories from it into your target image. If you continue with this import function, Massi will replace all memories in your currently-open file with those in ${name}. Proceed with the import?`)) return;
+  if (!confirm(`Import not recommended\n\nThe recommended procedure for importing memories is to open the source file and copy/paste memories from it into your target image. If you continue with this import function, the app will replace all memories in your currently-open file with those in ${name}. Proceed with the import?`)) return;
   let res: ReturnType<typeof bfCsvImport>;
   try { res = bfCsvImport(f.text ?? ''); } catch (e: any) { alert(String(e?.message ?? e)); return; }
   if (!res.mems.length) { alert(res.errors.join('\n')); return; }
@@ -2493,7 +2495,7 @@ function buildTrboReportHtml(): string {
   const sec = (t: string) => `<h2>${esc(t)}</h2>`;
   const esc2 = (s: unknown) => esc(String(s ?? ''));
   const f5 = (n: number) => (n ? n.toFixed(5) : '');
-  let h = `<h1>Codeplug Report — Motorola XPR 6550</h1><p class="meta">Generated by Massi CPS · ${esc2(now)}</p>`;
+  let h = `<h1>Codeplug Report — Motorola XPR 6550</h1><p class="meta">Generated by MM ComTech CPS · ${esc2(now)}</p>`;
 
   // Device information
   const di = trboLastInfo?.deviceInfo;
@@ -2596,7 +2598,7 @@ async function openTrboConnectIp(): Promise<void> {
   body.innerHTML = `<div class="trbo-form" style="max-width:380px">
       <label>Radio IP</label><input type="text" id="tciIp" value="${esc(cfg.connectIp)}" spellcheck="false" style="width:160px">
     </div>
-    <p class="muted" style="font-size:12px;margin-top:10px">The radio's programming address is its <b>Radio IP</b> (Network screen; stock 192.168.10.1). Massi connects here first, then tries ${esc([...cfg.known.filter((k) => k !== cfg.connectIp), '192.168.10.1'].filter((v, i, a) => a.indexOf(v) === i).join(', ') || '192.168.10.1')}. When you change a radio's Radio IP in Massi, this updates automatically.</p>
+    <p class="muted" style="font-size:12px;margin-top:10px">The radio's programming address is its <b>Radio IP</b> (Network screen; stock 192.168.10.1). The app connects here first, then tries ${esc([...cfg.known.filter((k) => k !== cfg.connectIp), '192.168.10.1'].filter((v, i, a) => a.indexOf(v) === i).join(', ') || '192.168.10.1')}. When you change a radio's Radio IP in the app, this updates automatically.</p>
     <p id="tciErr" style="color:var(--bad,#b00020);font-size:12px"></p>`;
   const save = document.createElement('button'); save.className = 'primary'; save.textContent = 'Save';
   footer.insertBefore(save, footer.firstChild);
@@ -2604,7 +2606,7 @@ async function openTrboConnectIp(): Promise<void> {
     const v = (document.getElementById('tciIp') as HTMLInputElement).value.trim();
     const r = await window.radio.mototrboLinkSet(v);
     if (!r.ok) { (document.getElementById('tciErr') as HTMLElement).textContent = r.error ?? 'invalid'; return; }
-    setStatus('ok', `Massi will connect to the radio at ${v}`); close();
+    setStatus('ok', `The app will connect to the radio at ${v}`); close();
   };
 }
 // Device ▸ Clone — radio-to-radio clone (XPR 6550 → XPR 6550). Copies the LAST RADIO READ (the source)
@@ -2660,7 +2662,7 @@ async function openTrboClone(): Promise<void> {
           Connected radio: <b>${esc(from)}</b><br>
           After the clone: <b>${esc(r.after?.name ?? name)} · ID ${r.after?.id ?? id}</b> with the source's codeplug<br>
           Changes: ${r.creates} added · ${r.overwrites} changed · ${r.deletes} removed<br>
-          Privacy keys: ${(r as any).keysLoaded ? `your ${(r as any).keysLoaded} saved keys will be loaded onto this radio` : r.keptTargetKeySlots ? "no saved keys in Massi, so this radio's own key slots are kept as they are" : 'no saved keys in Massi, so key slots are copied without values. Enter the keys on the Security screen (or open your .ctb) and Write'}
+          Privacy keys: ${(r as any).keysLoaded ? `your ${(r as any).keysLoaded} saved keys will be loaded onto this radio` : r.keptTargetKeySlots ? "no saved keys in the app, so this radio's own key slots are kept as they are" : 'no saved keys in the app, so key slots are copied without values. Enter the keys on the Security screen (or open your .ctb) and Write'}
         </div>`;
       writeBtn.disabled = false;
     } finally { previewBtn.disabled = false; setBusy(false); }
@@ -5568,7 +5570,7 @@ function trboFieldControlHtml(f: TrboSettingRow): string {
     // ONE grid cell (OEM row: "Tone A Freq (Hz) [288.5]  Code [138]") — loose siblings wrapped into a zig-zag.
     return `<span style="display:inline-flex;align-items:center;gap:8px;white-space:nowrap"><input type="number" min="288.5" max="3086.0" step="0.1" data-sf="${f.name}" id="sfHz_${f.name}" value="${hz.toFixed(1)}" style="width:100px"><label for="sfCode_${f.name}" style="margin:0">Code</label><select id="sfCode_${f.name}">${qciiCodeOptions(fx)}</select></span>`;
   }
-  if (f.ftype === 'ReadOnly') return `<input type="text" value="${esc(String(cur))}" disabled title="Read-only in Massi — the CPS Bch digit encoding is not yet validated against a non-empty capture">`;
+  if (f.ftype === 'ReadOnly') return `<input type="text" value="${esc(String(cur))}" disabled title="Read-only in the app — the CPS Bch digit encoding is not yet validated against a non-empty capture">`;
   if (f.ftype === 'Bool') return `<span><input type="checkbox" data-sf="${f.name}"${Number(cur) ? ' checked' : ''}></span>`;
   if (f.options && f.options.length) return `<select data-sf="${f.name}">${opts(f.options, Number(cur))}</select>`;
   if (f.ftype === 'List' && f.lov && TRBO_SETTING_ENUMS[f.lov]) return `<select data-sf="${f.name}">${opts(TRBO_SETTING_ENUMS[f.lov], Number(cur))}</select>`;
@@ -6402,7 +6404,7 @@ async function loadTrboHelp(): Promise<void> {
   } catch { trboHelp = {}; trboHelpFound = false; }
   if (!trboHelpFound) {
     const body = document.getElementById('trboHelpBody');
-    if (body) body.innerHTML = `<div class="hempty">Field help comes from the Motorola CPS. Install the MOTOTRBO CPS (or set MASSI_MOTOTRBO_HELP_XML to its <code>resources/help_en-us.xml</code>) and Massi will show the 1:1 help text here.</div>`;
+    if (body) body.innerHTML = `<div class="hempty">Field help comes from the Motorola CPS. Install the MOTOTRBO CPS (or set MASSI_MOTOTRBO_HELP_XML to its <code>resources/help_en-us.xml</code>) and the app will show the 1:1 help text here.</div>`;
   }
 }
 function renderTrboHelpTopic(key: string): string {
@@ -6501,7 +6503,7 @@ function renderTrboSecurity(): void {
   const rows = trboPrivacyEdit.map((k, i) => {
     const saved = trboSavedKeys[String(k.keyId)] ?? '';
     const shown = k.redacted ? saved : k.key;
-    const hint = k.redacted ? (saved ? 'saved in Massi' : 'hidden by radio — type the key') : '';
+    const hint = k.redacted ? (saved ? 'saved in the app' : 'hidden by radio — type the key') : '';
     return `<tr data-pi="${i}"${i === trboPrivacySel ? ' class="sel"' : ''}>
       <td><input type="text" inputmode="numeric" maxlength="3" data-pk="keyId" data-help="ENHPRI_PKEYID" value="${k.keyId}"${dis} style="width:50px"></td>
       <td><input type="text" maxlength="16" data-pk="name" data-help="ENHPRI_PKEYALIAS" value="${esc(k.name)}"${dis}></td>
@@ -6531,7 +6533,7 @@ function renderTrboSecurity(): void {
       <thead><tr><th data-help="ENHPRI_PKEYID">Key ID</th><th data-help="ENHPRI_PKEYALIAS">Key Alias</th><th data-help="ENHPRI_PKEY">Key Value</th><th class="trbo-expert" style="width:34px"></th></tr></thead>
       <tbody id="secKeyRows">${rows || `<tr><td colspan="4" class="placeholder">${enh ? 'No Enhanced Privacy keys — click Add.' : 'Set Privacy Type to Enhanced to add ARC4 keys.'}</td></tr>`}</tbody>
     </table>
-    <p class="muted trbo-expert" style="max-width:620px;margin:12px auto 0;font-size:12px">Enhanced Privacy uses 40-bit ARC4 keys (10 hex digits), up to 16. Like the Motorola CPS, the radio never sends key values back, so you enter them here. Massi remembers them on this computer (${savedCount} saved), and opening a .ctb saves the keys it contains. To put keys on a radio, type them or click <b>Load saved keys onto radio</b>, then <b>⬆ Write</b>. Clone loads your saved keys onto each radio it programs. Basic Privacy Key: the radio hides it on read; pick an index 1–255 and Write to set it (needs a live radio read).</p>
+    <p class="muted trbo-expert" style="max-width:620px;margin:12px auto 0;font-size:12px">Enhanced Privacy uses 40-bit ARC4 keys (10 hex digits), up to 16. Like the Motorola CPS, the radio never sends key values back, so you enter them here. The app remembers them on this computer (${savedCount} saved), and opening a .ctb saves the keys it contains. To put keys on a radio, type them or click <b>Load saved keys onto radio</b>, then <b>⬆ Write</b>. Clone loads your saved keys onto each radio it programs. Basic Privacy Key: the radio hides it on read; pick an index 1–255 and Write to set it (needs a live radio read).</p>
     <div class="trbo-expert">
     <div class="trbo-secbar" id="sec-RAS" style="margin-top:28px">Restricted Access to System</div>
     <div style="text-align:center;margin:14px 0 10px">
@@ -6542,7 +6544,7 @@ function renderTrboSecurity(): void {
       <thead><tr><th data-help="RASDATA_RASALIAS">Key Alias</th><th data-help="RASDATA_RASKEY">Key Value</th></tr></thead>
       <tbody>${rasRows || `<tr><td colspan="2" class="placeholder">No Restricted Access keys.</td></tr>`}</tbody>
     </table>
-    <p class="muted" style="max-width:620px;margin:12px auto 0;font-size:12px">Restricted Access to System (RAS) is an <b>Available&nbsp;for&nbsp;Purchase</b> feature — it is not enabled on this radio (<code>CFS_RAS = Disabled</code>), so the key list is empty. Massi shows this section to mirror the OEM Security page and displays any RAS keys read from the codeplug (key values are redacted by the radio, shown as <b>Ø</b>); editing is read-only because there is no licensed RAS codeplug to validate a write against.</p>
+    <p class="muted" style="max-width:620px;margin:12px auto 0;font-size:12px">Restricted Access to System (RAS) is an <b>Available&nbsp;for&nbsp;Purchase</b> feature — it is not enabled on this radio (<code>CFS_RAS = Disabled</code>), so the key list is empty. The app shows this section to mirror the OEM Security page and displays any RAS keys read from the codeplug (key values are redacted by the radio, shown as <b>Ø</b>); editing is read-only because there is no licensed RAS codeplug to validate a write against.</p>
     </div>`;
 
   trboRowSelect(document.getElementById('secKeyTable') as HTMLTableElement | null);
@@ -8409,7 +8411,7 @@ $('write').onclick = async () => {
         const ents = trboPrivacyEdit.filter((k) => !k.redacted && /^[0-9A-F]{10}$/.test(k.key)).map((k) => ({ keyId: k.keyId, key: k.key }));
         if (ents.length) void window.radio.mototrboKeystoreSave(ents).then(() => refreshTrboSavedKeys());
       }
-      if ((r as any).radioIp) setTimeout(() => setStatus('ok', `Radio IP is now ${(r as any).radioIp} — Massi will connect there (Setting ▸ Radio IP to connect)`), 50);
+      if ((r as any).radioIp) setTimeout(() => setStatus('ok', `Radio IP is now ${(r as any).radioIp} — the app will connect there (Setting ▸ Radio IP to connect)`), 50);
       trboSysOps = { adds: [], dels: [] }; trboZoneOrderDirty = false; for (const k of Object.keys(trboDigEmerEditsBy)) delete trboDigEmerEditsBy[+k];
       trboDirty = false; trboZonesDirty = false; trboContactsDirty = false; trboListsDirty = false; trboPrivacyDirty = false; trboQuickTextDirty = false; trboBtnListsDirty = false;
       for (const k of Object.keys(trboSettingsEdits)) delete trboSettingsEdits[k];
@@ -9718,7 +9720,7 @@ async function v3AddrBookXfer(write: boolean) {
 function renderV3AddrBook() {
   const host = document.getElementById('abV3'); if (!host) return; v3Own('view-addrbook', 'abV3', true);
   const rows = addrBook.slice(0, 2000);
-  host.innerHTML = `<fieldset class="v1-oem-grp"><div class="frow" style="gap:12px"><button id="abv3-read">Read Contacts</button><button id="abv3-exp">Export</button><button id="abv3-imp">Import</button><button id="abv3-write"${addrBook.length ? '' : ' disabled'}>Write Contacts</button>
+  host.innerHTML = `<fieldset class="v1-oem-grp"><div class="frow" style="gap:12px"><button id="abv3-read">Read Contacts</button><button id="abv3-exp">Export</button><button id="abv3-imp">Import</button><button id="abv3-rid" title="Opens RadioID.net in your browser. Download user.csv, then click Import and choose it.">Get DMR ID list</button><button id="abv3-write"${addrBook.length ? '' : ' disabled'}>Write Contacts</button>
       <span class="muted" style="font-size:12px">${addrBook.length.toLocaleString()} contacts</span></div></fieldset>
     <div class="gridwrap" style="max-height:calc(100vh - 230px)"><table class="grid"><thead><tr><th class="num">No.</th><th>Contacts Alias</th><th>Call Type</th><th>Call ID</th><th>City</th><th>Province</th><th>Country</th></tr></thead>
     <tbody>${rows.map((e, i) => `<tr data-i="${i}"><td class="num">${i + 1}</td><td><input class="av-a" maxlength="16" value="${esc(e.alias)}" style="width:130px"></td>
@@ -9727,6 +9729,7 @@ function renderV3AddrBook() {
   ($('abv3-read') as HTMLButtonElement).onclick = () => void v3AddrBookXfer(false);
   ($('abv3-write') as HTMLButtonElement).onclick = () => { if (confirm(`Write ${addrBook.length.toLocaleString()} contact(s) to the radio? This replaces the radio's whole address book.`)) void v3AddrBookXfer(true); };
   ($('abv3-exp') as HTMLButtonElement).onclick = () => ($('ab-export') as HTMLButtonElement).click();
+  ($('abv3-rid') as HTMLButtonElement).onclick = () => { void window.radio.openRadioId(); setStatus('ok', 'On the RadioID.net page, download user.csv, then click Import here and choose it'); };
   ($('abv3-imp') as HTMLButtonElement).onclick = () => ($('ab-import') as HTMLButtonElement).click();
   host.querySelectorAll<HTMLTableRowElement>('tbody tr[data-i]').forEach((tr) => {
     const e = addrBook[parseInt(tr.dataset.i!, 10)]; const q = <T extends HTMLElement>(c: string) => tr.querySelector<T>(c)!;
@@ -9994,7 +9997,7 @@ function v3ListScreen(host: HTMLElement, o: { above?: string; cols: string[]; ro
 // OEM member dialog: one checkbox per item (two columns) + Save, capped at `max` ticked.
 function v3PickDialog(title: string, items: [number, string][], selected: number[], max: number, onSave: (sel: number[]) => void) {
   const chosen = new Set(selected);
-  $('v3PickTitle').textContent = title;
+  $('v3PickTitle').textContent = title; $('v3PickSave').textContent = 'Save'; ($('v3PickModal').firstElementChild as HTMLElement).style.maxWidth = '640px';
   $('v3PickBody').innerHTML = `<div class="v3pick">${items.map(([v, l]) => `<label><input type="checkbox" data-v="${v}"${chosen.has(v) ? ' checked' : ''}>${esc(l)}</label>`).join('') || '<span class="muted">No data available</span>'}</div>`;
   const cnt = () => { $('v3PickCount').textContent = `${chosen.size}/${max}`; };
   $('v3PickBody').querySelectorAll<HTMLInputElement>('input[data-v]').forEach((cb) => cb.addEventListener('change', () => {
@@ -10005,6 +10008,63 @@ function v3PickDialog(title: string, items: [number, string][], selected: number
   cnt();
   ($('v3PickSave') as HTMLButtonElement).onclick = () => { onSave(selected.filter((v) => chosen.has(v)).concat(items.map(([v]) => v).filter((v) => chosen.has(v) && !selected.includes(v)))); $('v3PickModal').classList.remove('show'); };
   ($('v3PickClose') as HTMLButtonElement).onclick = () => $('v3PickModal').classList.remove('show');
+  $('v3PickModal').classList.add('show');
+}
+// Repeaters from the user's own RepeaterBook export → new channels, optionally in a zone. The list lives only in this dialog.
+$('v3ch-rb').onclick = () => {
+  if (!codeplugLoaded) { setStatus('bad', 'Read your radio or open a codeplug first'); return; }
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.csv,text/csv';
+  inp.onchange = async () => {
+    const f = inp.files?.[0]; if (!f) return;
+    try { rbDialog(parseRepeaterBook(parseCsv(await f.text()))); }
+    catch (e: any) { setStatus('bad', 'RepeaterBook: ' + String(e?.message ?? e)); }
+  };
+  inp.click();
+};
+function rbDialog(list: ReturnType<typeof parseRepeaterBook>) {
+  const near = (a: number, b: number) => Math.abs(a - b) < 0.0005;
+  // Same frequencies and tone = already there. Same frequencies with another tone may be another repeater: offered, not ticked.
+  const same = list.map((x) => channels.filter((c) => near(c.rxMHz, x.rxMHz) && near(c.txMHz, x.txMHz) && c.modeCode === (x.kind === 'dmr' ? 1 : 0)));
+  const have = list.map((x, i) => same[i].find((c) => x.kind === 'dmr' || toneLabel(c.txTone) === toneLabel(x.txTone))?.name ?? '');
+  list.forEach((x, i) => { if (!have[i] && same[i].length && !x.skip) x.check = `same frequencies as ${same[i][0].name}, which uses ${toneLabel(same[i][0].txTone) === 'Off' ? 'no tone' : toneLabel(same[i][0].txTone)}`; });
+  const names = repeaterNames(list, channels.map((c) => c.name));
+  const usable = (i: number) => !list[i].skip && !have[i];
+  const maxZones = zoneMaxCh === 32 ? 38 : 64;
+  const zoneOpts = [zones.length < maxZones ? '<option value="new">New zone</option>' : '', '<option value="none">No zone</option>',
+    ...zones.map((z, i) => (z.channels.length < zoneMaxCh ? `<option value="${i}">${esc(z.name)} (room for ${zoneMaxCh - z.channels.length})</option>` : ''))].join('');
+  $('v3PickTitle').textContent = 'Repeaters from RepeaterBook'; $('v3PickSave').textContent = 'Add'; ($('v3PickModal').firstElementChild as HTMLElement).style.maxWidth = '860px';
+  $('v3PickBody').innerHTML = `<p class="muted" style="font-size:12px;margin:0 0 8px">Data courtesy of RepeaterBook.com. Check tones, and set the color code for DMR repeaters: it isn't in the file.</p>
+    <div class="frow" style="gap:8px;margin-bottom:8px"><label>Add to</label><select id="rb-zone">${zoneOpts}</select><input id="rb-zname" maxlength="12" value="RepeaterBook" style="width:120px"></div>
+    <table class="grid"><thead><tr><th></th><th>Name</th><th>Place</th><th>RX</th><th>TX</th><th>TX tone / color code</th></tr></thead><tbody>${list.map((x, i) => {
+      const ok = usable(i), note = x.skip || (have[i] ? `already in your codeplug as ${have[i]}` : x.check);
+      return `<tr${ok ? '' : ' class="muted"'}><td><input type="checkbox" data-rb="${i}"${ok ? (x.kind === 'fm' && !x.check ? ' checked' : '') : ' disabled'}></td>
+        <td>${ok ? `<input data-rbn="${i}" maxlength="12" value="${esc(names[i])}" style="width:110px">` : esc(x.call)}</td><td style="white-space:normal;min-width:230px">${esc(x.place)}${note ? `<div class="muted" style="font-size:12px">${esc(note)}</div>` : ''}</td><td class="num">${x.rxMHz.toFixed(4)}</td><td class="num">${x.txMHz.toFixed(4)}</td>
+        <td>${x.kind === 'dmr' ? (ok ? `CC <input type="number" data-rbc="${i}" min="0" max="15" value="1" style="width:48px">` : 'digital') : esc(toneLabel(x.txTone))}</td></tr>`; }).join('')}</tbody></table>`;
+  const body = $('v3PickBody'), zsel = $<HTMLSelectElement>('rb-zone'), zname = $<HTMLInputElement>('rb-zname');
+  const picked = () => Array.from(body.querySelectorAll<HTMLInputElement>('input[data-rb]:checked')).map((c) => Number(c.dataset.rb));
+  const room = () => (zsel.value === 'none' ? 3000 - channels.length : zsel.value === 'new' ? zoneMaxCh : zoneMaxCh - zones[Number(zsel.value)].channels.length);
+  const sync = () => { const n = picked().length, over = n > room(); zname.hidden = zsel.value !== 'new'; $('v3PickCount').textContent = over ? `${n} ticked, but there is room for ${room()}` : `${n} ticked`; $<HTMLButtonElement>('v3PickSave').disabled = !n || over; };
+  const close = () => { $('v3PickModal').classList.remove('show'); body.innerHTML = ''; $<HTMLButtonElement>('v3PickSave').disabled = false; };
+  body.onchange = sync; sync();
+  ($('v3PickClose') as HTMLButtonElement).onclick = close;
+  ($('v3PickSave') as HTMLButtonElement).onclick = () => {
+    const free: number[] = [], used = new Set(channels.map((c) => c.num)), ids = picked();
+    for (let n = Math.max(0, ...used) + 1; n <= 3000 && free.length < ids.length; n++) free.push(n);
+    for (let n = 1; n <= 3000 && free.length < ids.length; n++) if (!used.has(n)) free.push(n);
+    if (free.length < ids.length) { $('v3PickCount').textContent = 'the channel list is full'; return; }
+    ids.forEach((i, k) => {
+      const x = list[i], name = body.querySelector<HTMLInputElement>(`[data-rbn="${i}"]`)!.value.trim() || names[i];
+      const cc = Number(body.querySelector<HTMLInputElement>(`[data-rbc="${i}"]`)?.value ?? 1);
+      channels.push({ ...v3NewChannel(free[k], x.rxMHz), name, txMHz: x.txMHz, modeCode: x.kind === 'dmr' ? 1 : 0, bwCode: x.wide ? 3 : 1, tot: 10,
+        rxTone: x.rxTone, txTone: x.txTone, squelch: 0, colorCode: Math.min(15, Math.max(0, cc || 0)), dmrMode: x.kind === 'dmr' ? 1 : 0, txContactValid: false } as Channel);
+    });
+    channels.sort((a, b) => a.num - b.num);
+    if (zsel.value === 'new') zones.push({ name: zname.value.trim() || 'RepeaterBook', channels: free });
+    else if (zsel.value !== 'none') zones[Number(zsel.value)].channels.push(...free);
+    channelsDirty = true; if (zsel.value !== 'none') zonesDirty = true;
+    setCount('c-channels', String(channels.length)); setCount('c-zones', String(zones.length)); renderGrid(); renderZones(); close();
+    setStatus('ok', `added ${free.length} repeater${free.length === 1 ? '' : 's'}. Click Write to send them to the radio`);
+  };
   $('v3PickModal').classList.add('show');
 }
 function isV3(): boolean { return currentRadioModel() === 'v3'; }   // hoisted: render fns run during module init (a const arrow here aborted init)
@@ -10404,7 +10464,14 @@ $('save').onclick = async () => {
     } else { $('progress').textContent = r.error === 'canceled' ? '' : 'save failed: ' + (r.error ?? ''); }
     return;
   }
-  const r = await window.radio.save(); $('progress').textContent = r.ok ? 'saved ✓ (.json + .bin)' : (r.error === 'canceled' ? '' : 'save failed');
+  const r = await window.radio.save({
+    settings: settingsDirty ? buildSettingsEdit() : undefined, channels: channelsDirty ? channels : undefined, vfos: v3VfoDirty ? v3Vfos : undefined, zones: zonesDirty ? zones : undefined,
+    radioIds: radioIdsDirty ? radioIds : undefined, contacts: contactsDirty ? contacts : undefined, rxGroups: rxGroupsDirty ? rxGroups : undefined, quickText: quickTextDirty ? quickText : undefined,
+    scans: scansDirty ? scans : undefined, dmrBasic: dmrBasicDirty ? buildDmrBasic() : undefined, alarms: alarmsDirty ? alarms : undefined, dtmf: dtmfDirty ? dtmf : undefined,
+    dtmfSetting: dtmfSettingDirty && dtmfSetting ? buildDtmfSetting() : undefined, vfoScan: vfoScanDirty && vfoScan ? buildVfoScan() : undefined, fmSetting: fmSettingDirty && fmSetting ? buildFmSetting() : undefined,
+    fm: fmDirty ? fm : undefined, oneTouch: oneTouchDirty ? oneTouch : undefined, encryption: encDirty ? encryption : undefined,
+  });
+  $('progress').textContent = r.ok ? 'saved ✓' : (r.error === 'canceled' ? '' : 'save failed: ' + (r.error ?? ''));
 };
 
 // ---- firmware: boot image + power-on tone ----

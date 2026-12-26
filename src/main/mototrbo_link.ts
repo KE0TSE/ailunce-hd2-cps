@@ -1,4 +1,4 @@
-// Native MOTOTRBO transport for Massi CPS.
+// Native MOTOTRBO transport for MM ComTech CPS.
 //
 // A first-gen MOTOTRBO radio (XPR/DP series) exposes its USB "programming cable
 // link" as an RNDIS USB-Ethernet adapter: the radio is a DHCP server at

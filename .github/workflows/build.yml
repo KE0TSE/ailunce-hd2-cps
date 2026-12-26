@@ -1,4 +1,4 @@
-name: Build Massi CPS
+name: Build MM ComTech CPS
 
 # Produces mac (.dmg), Windows (.exe installer) and Linux (AppImage) builds.
 # Trigger manually (Actions → Run workflow) or by pushing a version tag (e.g. v1.0.0).
@@ -63,9 +63,9 @@ jobs:
             MassiOS-instructions.txt
           fail_on_unmatched_files: false
           body: |
-            # Massi CPS — a free multi-radio programmer (8 radios) + MassiOS 32-ch for the Ailunce HD2
+            # MM ComTech CPS — a free multi-radio programmer (8 radios) + MassiOS 32-ch for the Ailunce HD2
 
-            **Massi CPS** is a free, cross-platform CPS that reads and writes these **8 radios**, all verified on
+            **MM ComTech CPS** is a free, cross-platform CPS that reads and writes these **8 radios**, all verified on
             real hardware:
 
             - **Ailunce HD2** (V3 firmware) — DMR — *fully 1:1 with the Retevis CPS*
@@ -86,13 +86,13 @@ jobs:
 
             ### ⚠️ There is NO separate "patch" or firmware file to download — the patch is **built into the app.**
 
-            You don't download a patch. You download **Massi CPS** (below) and **it patches your own firmware for
+            You don't download a patch. You download **MM ComTech CPS** (below) and **it patches your own firmware for
             you.** There can't be a loose patch file: a patched firmware `.bin` is Retevis's copyright, and a loose
             patch would brick any radio not on the exact stock version.
 
             ## ✅ How to get 32 channels per zone
             1. **Download the app** for your computer (attached): macOS `.dmg` · Windows `.exe` · Linux `AppImage`.
-            2. Open **Massi CPS → Firmware**.
+            2. Open **MM ComTech CPS → Firmware**.
             3. Load **your own** stock **V3.1.9** firmware image.
             4. Tick **"Build 32-channels-per-zone patch"** → the app patches + flashes it to **your** radio
                (it refuses any base that isn't V3.1.9). You can also set a **custom boot image** and turn the
